@@ -66,6 +66,48 @@ def ssim_loss_map(a: torch.Tensor, b: torch.Tensor, window: int = 7) -> torch.Te
     return s.mean()
 
 
+def _darkness(rgb: torch.Tensor) -> torch.Tensor:
+    return 1.0 - (0.299 * rgb[:, 0:1] + 0.587 * rgb[:, 1:2] + 0.114 * rgb[:, 2:3])
+
+
+def gradient_loss(pred: torch.Tensor, target: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+    """Ink-weighted L1 between Sobel gradient maps; penalises blurred or reshaped stroke edges."""
+    k = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]], device=pred.device, dtype=pred.dtype)
+    kernels = torch.stack([k, k.t()]).unsqueeze(1)
+
+    def grads(t):
+        return F.conv2d(_darkness(t), kernels, padding=1)
+
+    return (weight * (grads(pred) - grads(target)).abs()).mean()
+
+
+def _soft_erode(x: torch.Tensor) -> torch.Tensor:
+    return torch.minimum(-F.max_pool2d(-x, (3, 1), 1, (1, 0)), -F.max_pool2d(-x, (1, 3), 1, (0, 1)))
+
+
+def _soft_dilate(x: torch.Tensor) -> torch.Tensor:
+    return F.max_pool2d(x, 3, 1, 1)
+
+
+def soft_skeleton(x: torch.Tensor, iterations: int = 6) -> torch.Tensor:
+    """Differentiable morphological skeleton of a [0, 1] stroke map (iterated erosion residue)."""
+    skel = F.relu(x - _soft_dilate(_soft_erode(x)))
+    for _ in range(iterations):
+        x = _soft_erode(x)
+        delta = F.relu(x - _soft_dilate(_soft_erode(x)))
+        skel = skel + F.relu(delta - skel * delta)
+    return skel
+
+
+def stroke_loss(pred: torch.Tensor, target: torch.Tensor, iterations: int = 6, eps: float = 1e-6) -> torch.Tensor:
+    """1 - clDice between predicted and target stroke maps: rewards keeping stroke topology and thin strokes."""
+    p, t = _darkness(pred).clamp(0, 1), _darkness(target).clamp(0, 1)
+    sp, st = soft_skeleton(p, iterations), soft_skeleton(t, iterations)
+    t_prec = ((sp * t).sum() + eps) / (sp.sum() + eps)
+    t_sens = ((st * p).sum() + eps) / (st.sum() + eps)
+    return 1.0 - 2.0 * t_prec * t_sens / (t_prec + t_sens)
+
+
 def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: dict) -> tuple[torch.Tensor, dict]:
     # Ink pixels are a small share of a page; upweighting them keeps the model from settling on
     # a blank-paper solution that already scores well on plain L1.
@@ -73,7 +115,16 @@ def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: di
     l1 = (weight * (pred - target).abs()).mean()
     ssim = ssim_loss_map(pred, target)
     total = l1 + cfg["ssim_weight"] * (1.0 - ssim)
-    return total, {"l1": float(l1.detach()), "ssim": float(ssim.detach())}
+    parts = {"l1": float(l1.detach()), "ssim": float(ssim.detach())}
+    if cfg.get("grad_weight", 0.0) > 0:
+        grad = gradient_loss(pred, target, weight)
+        total = total + cfg["grad_weight"] * grad
+        parts["grad"] = float(grad.detach())
+    if cfg.get("stroke_weight", 0.0) > 0:
+        stroke = stroke_loss(pred, target)
+        total = total + cfg["stroke_weight"] * stroke
+        parts["stroke"] = float(stroke.detach())
+    return total, parts
 
 
 def _ink_centres(pair: Pair) -> np.ndarray:
