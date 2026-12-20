@@ -20,6 +20,11 @@ Cargo.lock
 /research/**/datasets/
 /research/**/checkpoints/
 
+# Python bytecode and downloaded fonts (fonts are fetched explicitly, never committed)
+__pycache__/
+*.pyc
+/research/**/fonts/
+
 # Secrets and local environment files
 .env
 .env.*
