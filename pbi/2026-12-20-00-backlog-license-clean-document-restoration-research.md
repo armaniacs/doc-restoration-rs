@@ -28,8 +28,16 @@
 | 3 | [2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | `backlog` / READY（21・22 後） | 8 | 7 | 3.0 | 0.50 | 5.0 | **2.10** | PBI-21, PBI-22 |
 | 4 | [2026-12-20-24-backlog-document-restoration-full-evaluation.md](2026-12-20-24-backlog-document-restoration-full-evaluation.md) | `backlog` / READY（21〜23 後） | 5 | 8 | 2.0 | 0.70 | 3.0 | **3.73** | PBI-21〜23 |
 | 5 | [2026-12-20-25-backlog-independent-rust-restoration-library.md](2026-12-20-25-backlog-independent-rust-restoration-library.md) | `backlog` / READY（24 の go 判定後） | 5 | 7 | 3.0 | 0.65 | 3.0 | **4.55** | PBI-23・24 go |
-| 6 | [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) | `backlog` / READY（25 公開後） | 5 | 9 | 3.0 | 0.70 | 3.0 | **6.30** | PBI-25（公開済みクレート） |
+| 6 | [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) | `backlog` / READY（PBI-25 公開後・`pdfukei` 0.10.0 以降） | 5 | 9 | 3.0 | 0.70 | 3.0 | **6.30** | PBI-25（公開済みクレート） |
 | 任意 | [2026-12-20-27-backlog-optional-research-dissemination.md](2026-12-20-27-backlog-optional-research-dissemination.md) | `backlog` / 任意・ON HOLD（主シーケンス外） | 3 | 7 | 3.0 | 0.65 | 2.0 | 参考 6.83 | PBI-25/26 完了後・価値ある成果とオーナー希望がある場合のみ |
+| 並行 | [2026-12-20-28-backlog-external-literature-license-survey.md](2026-12-20-28-backlog-external-literature-license-survey.md) | `backlog` / **DONE**（[調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md)） | 2 | 8 | 2.0 | 0.90 | 2.0 | **7.20** | なし |
+| 拡張 | [2026-12-20-29-backlog-second-order-degradation-sinc.md](2026-12-20-29-backlog-second-order-degradation-sinc.md) | `backlog` / READY（21・28 後） | 2 | 7 | 2.0 | 0.70 | 2.0 | **4.90** | PBI-21, PBI-28 |
+| 拡張 | [2026-12-20-30-backlog-text-prior-stroke-loss-ablation.md](2026-12-20-30-backlog-text-prior-stroke-loss-ablation.md) | `backlog` / READY（23 後） | 4 | 6 | 2.0 | 0.40 | 4.0 | **1.20** | PBI-23, PBI-28 |
+| 拡張 | [2026-12-20-31-backlog-region-limited-and-vertical-text-path.md](2026-12-20-31-backlog-region-limited-and-vertical-text-path.md) | `backlog` / READY（23 後） | 4 | 6 | 2.0 | 0.50 | 4.0 | **1.50** | PBI-22, PBI-23, PBI-28 |
+| 拡張 | [2026-12-20-32-backlog-rights-clean-real-capture-eval-set.md](2026-12-20-32-backlog-rights-clean-real-capture-eval-set.md) | `backlog` / READY（22 後） | 3 | 6 | 2.0 | 0.60 | 3.0 | **2.40** | PBI-21, PBI-22 |
+| 任意 | [2026-12-20-33-backlog-inference-backend-comparison-spike.md](2026-12-20-33-backlog-inference-backend-comparison-spike.md) | `backlog` / 任意・低優先 | 3 | 4 | 1.0 | 0.50 | 3.0 | **0.67** | PBI-23, PBI-28 |
+
+PBI-28〜33 は調査メモの見直しで追加した。PBI-28（外部文献・ライセンスの一次調査）は完了し、結果は [調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md) と各 PBI の反映に記録した。主シーケンス（21〜26）の依存順は変えず、`pdfukei` 側の PBI-26 は **`pdfukei` 0.10.0 以降**に実施する（0.9.9 には含めない）。28 完了後、29・32 は 21/22 と、30・31・33 は 23 の後に実施する。30〜33 の結果は PBI-24 の報告項目に反映する（実施した範囲のみ）。
 
 ## 実行順とゲート
 
@@ -39,7 +47,7 @@
 - **PBI-23 は早期 go/no-go ゲート**: `tract-onnx 0.23.11` 互換・150 DPI CPU 速度・OCR CER/WER・字形トポロジー・ハルシネーション・保護指標の予備判定を行う。未達でも研究全体は中止せず、PBI-24 で評価・失敗知見を記録し利用可能な成果物としてまとめる（この場合 PBI-25/26 のライブラリ公開・製品統合は行わない、または別途オーナー判断。任意発信 PBI-27 は価値がある場合のみ）。
 - **PBI-24** は test split を封印したまま事前固定指標で本評価・アブレーション・保護/人手評価・再現マニフェストを作成する。
 - **PBI-25** は研究の実装結果を独立リポジトリ `armaniacs/doc-restoration-rs`（仮称）のクレート `doc-restoration` として公開する。`orono-tiny-rs` と同じく `MIT OR Apache-2.0`、既定 feature `tract` の純 Rust 推論、モデル資産は tarball 外で固定 URL/SHA-256、`examples/pdfukei_adapter.rs` と `docs/pdfukei-integration.md`、テスト・ベンチ・CHANGELOG/README/CI・パッケージ検証を備える。`pdfukei` に依存しない。
-- **PBI-26** は公開されたクレートを `pdfukei` の exact pin 依存として追加し、モデルストア（固定 URL/SHA-256/オフラインキャッシュ/明示ディレクトリ）・共有コアアダプタ・opt-in の CLI/GUI・進捗/エラー・ドキュメント・テストを実装する。推論ロジックは `pdfukei` に複製せず、ネイティブランタイム feature を有効化しない。未指定時は既存の出力 PDF と完全一致を維持する。
+- **PBI-26** は公開されたクレートを `pdfukei` の exact pin 依存として追加し、モデルストア（固定 URL/SHA-256/オフラインキャッシュ/明示ディレクトリ）・共有コアアダプタ・opt-in の CLI/GUI・進捗/エラー・ドキュメント・テストを実装する。推論ロジックは `pdfukei` に複製せず、ネイティブランタイム feature を有効化しない。未指定時は既存の出力 PDF と完全一致を維持する。**`pdfukei` での利用は 0.10.0 以降とし、0.9.9 には含めない**（オーナー決定 2026-12-20）。
 - **PBI-27（任意・ON HOLD）**: 学会発表・技術記事・論文ドラフト等は、PBI-25/26 完了後に発信する価値のある成果が得られ、オーナーが希望した場合のみ着手する。未着手のままでも PBI-21〜26 の完了を妨げず、完了条件に含めない。
 - 各 PBI は完了時に `pbi/` 直下へ結果メモ（例: `2026-12-20-21-...-results.md`）を残し、本台帳と [pbi/2026-12-05-00-backlog.md](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-05-00-backlog.md) の状態を更新する。
 
@@ -58,4 +66,4 @@
 - 文書・PBI のみの変更での既存ガード: `RUSTC_WRAPPER="" make ci`
 - 研究コードのテスト: 各 PBI の結果メモに実行コマンドを記録（研究用依存は研究ディレクトリ内で管理し、製品 CI に新規依存を持ち込まない）
 - 独立ライブラリ（PBI-25）: 独立リポジトリの CI（純 Rust 既定 feature、`cargo test --all-targets`、`cargo clippy -- -D warnings`、`cargo fmt --check`、`cargo package --locked`、`cargo publish --dry-run`、モデルなし/ありテスト、ベンチ）
-- `pdfukei` 統合（PBI-26）: `RUSTC_WRAPPER="" make ci`、GUI 変更時は `make e2e-app`。既存の純 Rust/ネイティブランタイム禁止・無劣化既定分割・OCR/清書契約の guard を維持。
+- `pdfukei` 統合（PBI-26、**`pdfukei` 0.10.0 以降**）: `RUSTC_WRAPPER="" make ci`、GUI 変更時は `make e2e-app`。既存の純 Rust/ネイティブランタイム禁止・無劣化既定分割・OCR/清書契約の guard を維持。0.9.9 では未導入のまま維持する。

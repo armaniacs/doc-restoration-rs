@@ -8,7 +8,7 @@
 - **研究開発計画**: `docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md`
 - **バックログ**: `pbi/README.md` および `pbi/YYYY-MM-DD-NN-<type>-<slug>.md`。ラウンド台帳は `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md`
 - **調査メモ**: `docs/research/日本語文字超解像とRust実装調査.md`（今後の調査の参考）
-- **`pdfukei` 側の製品統合**: PBI-26 は [pdfukei リポジトリ](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡する。本リポジトリの公開クレートは `pdfukei` に依存しない
+- **`pdfukei` 側の製品統合**: PBI-26 は [pdfukei リポジトリ](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡する。本リポジトリの公開クレートは `pdfukei` に依存しない。`pdfukei` での利用は **0.10.0 以降**を予定し、0.9.9 では導入しない
 
 ## 絶対に守る制約
 
@@ -33,7 +33,7 @@
 ## 開発プロセス
 
 - **PBI 駆動 + Outside-In TDD**: 着手前に `pbi/README.md` と対象 PBI の BDD シナリオ・受け入れ基準・実装者向け注記を確認し、Red → Green → Refactor のサイクルで進める。
-- **主成果**: 第一に独立 Rust ライブラリ `doc-restoration` の公開（PBI-25）と、`pdfukei` からの利用（PBI-26）。学会発表・論文（PBI-27）は任意・ON HOLD であり、ライブラリ公開を遅延させない。
+- **主成果**: 第一に独立 Rust ライブラリ `doc-restoration` の公開（PBI-25）と、`pdfukei` からの利用（PBI-26、`pdfukei` 0.10.0 以降）。学会発表・論文（PBI-27）は任意・ON HOLD であり、ライブラリ公開を遅延させない。
 - **研究コードの隔離**: データ生成器・評価ハーネス・学習/ONNX 変換は `research/doc-restoration/` 等に整理し、研究用 Python 依存をクレートの依存へ混入させない。生成物・重み・大容量ログはリポジトリ外へ出力する。
 - **コミット規律**: 対象ファイルを個別に `git add` し、意図が分かる Conventional Commits メッセージを作成する。
 
