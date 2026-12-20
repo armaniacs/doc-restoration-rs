@@ -322,12 +322,15 @@ _PAGE_METRICS = {
     "hallucination": lambda v, p: _obj(v, p, {
         "insertions": _int, "substitutions": _int, "deletions": _int,
         "reference_chars": _int,
-        "insertion_per_1000": _nonneg_num, "substitution_per_1000": _nonneg_num,
-        "error_line_rate": _nonneg_num,
+        "reference_lines": _int, "error_lines": _int,
     }),
+    # Counts instead of rates: a page without a given region class must not report a
+    # made-up rate, and aggregates recompute rates from summed counts.
     "topology": lambda v, p: _obj(v, p, {
-        "regions_evaluated": _int, "counter_preserved_rate": _nonneg_num,
-        "diacritic_preserved_rate": _nonneg_num, "component_count_delta_mean": _num,
+        "regions_evaluated": _int,
+        "counter_total": _int, "counter_preserved": _int,
+        "diacritic_total": _int, "diacritic_preserved": _int,
+        "component_count_delta_sum": _int,
     }),
     "protection": lambda v, p: _obj(v, p, {
         "regions_evaluated": _int, "luminance_delta": _nonneg_num,

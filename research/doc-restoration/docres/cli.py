@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import json
+import shlex
 import sys
 from pathlib import Path
 
-from . import audit, fonts, generate
+from . import audit, evaluate, fonts, generate
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -27,12 +29,58 @@ def _parser() -> argparse.ArgumentParser:
 
     a = sub.add_parser("audit", help="audit a generated dataset; exits non-zero on any problem")
     a.add_argument("dataset", type=Path)
+
+    e = sub.add_parser("evaluate", help="score restoration methods on a dataset split")
+    e.add_argument("dataset", type=Path)
+    e.add_argument("--out", type=Path, required=True)
+    e.add_argument("--split", choices=("train", "val", "test"), default="val")
+    e.add_argument("--unseal-test", action="store_true",
+                   help="required to evaluate the sealed test split")
+    e.add_argument("--method", action="append", dest="methods", default=None,
+                   help=f"built-in method ({', '.join(evaluate.BUILTIN_METHODS)}); default: identity")
+    e.add_argument("--method-dir", action="append", default=[], metavar="NAME=DIR",
+                   help="externally produced outputs named <page_id>.png")
+    e.add_argument("--ocr", choices=("stub-reference",), help="test-only stub OCR")
+    e.add_argument("--ocr-command", help="command run as `<command> <image>` printing {\"lines\":[{\"text\":...}]}")
+    e.add_argument("--ocr-engine")
+    e.add_argument("--ocr-model")
+    e.add_argument("--ocr-version")
+    e.add_argument("--ocr-params-json", default="{}")
+    e.add_argument("--cer-aggregation", choices=("micro", "page_mean", "page_median"), default="micro")
     return p
+
+
+def _run_evaluate(args) -> int:
+    if args.split == "test" and not args.unseal_test:
+        raise evaluate.EvaluationError("the test split is sealed; pass --unseal-test to evaluate it")
+    if bool(args.ocr) == bool(args.ocr_command):
+        raise evaluate.EvaluationError("give exactly one of --ocr stub-reference or --ocr-command")
+    if args.ocr:
+        ocr = evaluate.stub_reference_ocr()
+    else:
+        if not (args.ocr_engine and args.ocr_model and args.ocr_version):
+            raise evaluate.EvaluationError("--ocr-command requires --ocr-engine, --ocr-model and --ocr-version")
+        ocr = evaluate.command_ocr(shlex.split(args.ocr_command), args.ocr_engine, args.ocr_model,
+                                   args.ocr_version, json.loads(args.ocr_params_json))
+    external = {}
+    for item in args.method_dir:
+        name, sep, directory = item.partition("=")
+        if not sep or not name or not directory:
+            raise evaluate.EvaluationError(f"--method-dir expects NAME=DIR, got {item!r}")
+        external[name] = Path(directory)
+    cer_def = dict(evaluate.DEFAULT_CER_DEFINITION, aggregation=args.cer_aggregation)
+    builtin = args.methods if args.methods is not None else ([] if external else ["identity"])
+    report = evaluate.evaluate(args.dataset, args.split, ocr, builtin, external, cer_def)
+    for path in evaluate.write_report(report, args.out):
+        print(path)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "evaluate":
+            return _run_evaluate(args)
         if args.command == "fetch-fonts":
             for path in fonts.fetch_fonts(args.fonts_dir, args.fonts):
                 print(f"fetched {path}")
@@ -48,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"audit: {problem}", file=sys.stderr)
         return 1 if problems else 0
-    except (generate.GenerationError, fonts.FontError, OSError, ValueError) as exc:
+    except (generate.GenerationError, evaluate.EvaluationError, fonts.FontError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

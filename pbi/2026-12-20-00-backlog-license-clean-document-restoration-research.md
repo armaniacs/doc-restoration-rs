@@ -23,8 +23,8 @@
 
 | 順位 | PBI | 種別 / 状態 | SP | R | I | C | E | RICE | 依存 |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|
-| 1 | [2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md](2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | `backlog` / READY | 5 | 8 | 2.0 | 0.85 | 3.0 | **4.53** | なし |
-| 2 | [2026-12-20-22-backlog-document-restoration-evaluation-harness.md](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | `backlog` / READY（21 後） | 5 | 8 | 2.0 | 0.80 | 3.0 | **4.27** | PBI-21 |
+| 1 | [2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md](2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | `backlog` / 実装済み | 5 | 8 | 2.0 | 0.85 | 3.0 | **4.53** | なし |
+| 2 | [2026-12-20-22-backlog-document-restoration-evaluation-harness.md](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | `backlog` / 実装済み・実 OCR 実測待ち | 5 | 8 | 2.0 | 0.80 | 3.0 | **4.27** | PBI-21 |
 | 3 | [2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | `backlog` / READY（21・22 後） | 8 | 7 | 3.0 | 0.50 | 5.0 | **2.10** | PBI-21, PBI-22 |
 | 4 | [2026-12-20-24-backlog-document-restoration-full-evaluation.md](2026-12-20-24-backlog-document-restoration-full-evaluation.md) | `backlog` / READY（21〜23 後） | 5 | 8 | 2.0 | 0.70 | 3.0 | **3.73** | PBI-21〜23 |
 | 5 | [2026-12-20-25-backlog-independent-rust-restoration-library.md](2026-12-20-25-backlog-independent-rust-restoration-library.md) | `backlog` / READY（24 の go 判定後） | 5 | 7 | 3.0 | 0.65 | 3.0 | **4.55** | PBI-23・24 go |

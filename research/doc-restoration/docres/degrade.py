@@ -9,6 +9,9 @@ from PIL import Image, ImageFilter
 
 from .schema import DEGRADATION_RANGES, SchemaError, validate_degradation_params
 
+# Rotation exposes the page corners; the evaluation reference is rotated with the same fill.
+PAPER_FILL = (252, 250, 246)
+
 NEUTRAL = {
     "blur_sigma": 0.0, "motion_length_px": 0.0, "downscale": 1.0, "fade": 0.0,
     "illumination": 0.0, "noise_sigma": 0.0, "jpeg_quality": 95.0, "rotation_deg": 0.0,
@@ -54,7 +57,7 @@ def apply_degradation(image: Image.Image, params: dict[str, float], seed: int) -
     img = image.convert("RGB")
 
     if params["rotation_deg"]:
-        img = img.rotate(params["rotation_deg"], resample=Image.BICUBIC, fillcolor=(252, 250, 246))
+        img = img.rotate(params["rotation_deg"], resample=Image.BICUBIC, fillcolor=PAPER_FILL)
     if params["downscale"] > 1.0:
         small = (max(int(w / params["downscale"]), 1), max(int(h / params["downscale"]), 1))
         img = img.resize(small, Image.BOX).resize((w, h), Image.BICUBIC)
