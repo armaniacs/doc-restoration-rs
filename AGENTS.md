@@ -15,7 +15,7 @@
 1. **既定ビルドは純 Rust を維持する**
    - `cargo build` / `cargo test`（デフォルト feature）は C/C++・OpenCV・ONNX Runtime 等のネイティブ依存なしで通ること。
    - ネイティブ依存（`ort` など）やネットワーク機能（`download`）は必ず Cargo feature で任意化する。
-   - `rten`（0.28 系）を既定の純 Rust 推論基盤とする。rten は GroupNorm 非対応のため、モデルは LayerNorm / InstanceNorm / BatchNorm 構成とし、ONNX は静的 shape（タイル固定）を基本にする。`tract-onnx 0.23` 系は互換確認用の任意 feature とする（`tract-linalg` がビルド時に C コンパイラで SIMD カーネルを生成するため、既定にしない）。`download` 等の任意 feature でも OpenSSL 等のシステム TLS 依存は避ける。
+   - `tract-onnx 0.23` 系を既定の純 Rust 推論基盤とし、`download` 等の任意 feature でも OpenSSL 等のシステム TLS 依存は避ける。
 2. **モデル重み・実データ・秘密情報をコミットしない**
    - `.onnx`、`.safetensors`、`.pt`、`.pth`、モデル重み、実務 PDF、個人データを含むスキャン画像、API キー、トークンを git 管理下へ置かない。
    - 評価用の実スキャン画像は `eval-local/`（`.gitignore` 対象）またはリポジトリ外にのみ配置する。

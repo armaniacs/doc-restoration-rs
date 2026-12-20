@@ -6,7 +6,7 @@
 ## 優先度
 - 研究ラウンド内順位: PBI-23 の後。任意・低優先
 - RICE 目安: 0.67（Reach=4 / Impact=1.0 / Confidence=0.50 / Effort=3.0）
-- 根拠: 調査メモは tract・burn・rten を候補に挙げる。既定は rten に決定済み（AGENTS.md 制約 1）。本 PBI は rten を基準に、tract と burn-onnx が代替・任意 feature として妥当かを見極める比較に位置づける。
+- 根拠: 調査メモは tract・burn・rten を候補に挙げる。AGENTS.md は tract を既定とするため、本 PBI は既定の変更を前提にせず、任意 feature 化の可否を見極める。
 
 ## ビジネス価値
 - tract が演算子または速度で行き詰まった場合の代替策を早く判断できる
