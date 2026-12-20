@@ -46,7 +46,7 @@ Scenario: クレートのパッケージ・公開物・ライセンス・純 Rus
   - API ドキュメントと doctest、テスト用の小さな合成モデル/合成画像フィクスチャを用意する（重い実モデル E2E は環境変数等で opt-in にし、通常 CI はオフライン・高速に保つ）
   - PBI-23/24 の ONNX・前後処理・保護/色の知見を引き継ぎ、実モデルで 150 DPI A4 相当の速度・メモリのベンチマークを `docs/eval/` に記録する
 - [ ] **純 Rust・features・モデル資産**:
-  - 既定 feature は純 Rust `tract`（`tract-onnx` + `rayon` 等、`orono-tiny-rs` と整合する構成）とし、ネイティブランタイム（`ort` 等）は既定 OFF。仮に任意 feature を提供する場合も `pdfukei` からは有効化しない前提とし、lockfile ガード（`tests/guards/architecture_guard.rs`）と両立する
+  - 既定 feature は純 Rust `rten`（AGENTS.md 制約 1。`tract-onnx` は互換確認用の任意 feature、`rayon` 等は `orono-tiny-rs` と整合する構成）とし、ネイティブランタイム（`ort` 等）は既定 OFF。仮に任意 feature を提供する場合も `pdfukei` からは有効化しない前提とし、lockfile ガード（`tests/guards/architecture_guard.rs`）と両立する
   - 学習済み重み・ONNX はクレート tarball・Git 管理に同梱せず、権利クリアなライセンス・固定 URL・SHA-256 マニフェスト・オフライン利用手順・必要ならオプトインのダウンロード feature を文書化する。既定経路で暗黙の外部通信をしない
   - モデル資産の出所（PBI-21〜24 の合成データのみ学習）、ライセンス、SHA-256、互換クレートバージョンをマニフェストに記録する
 - [ ] **公開・統合ドキュメント**:
