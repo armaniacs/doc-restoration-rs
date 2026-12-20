@@ -25,7 +25,7 @@
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|
 | 1 | [2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md](2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | `backlog` / 実装済み | 5 | 8 | 2.0 | 0.85 | 3.0 | **4.53** | なし |
 | 2 | [2026-12-20-22-backlog-document-restoration-evaluation-harness.md](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | `backlog` / 実装済み・実 OCR ベースライン取得済み（enhance-text は未） | 5 | 8 | 2.0 | 0.80 | 3.0 | **4.27** | PBI-21 |
-| 3 | [2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | `backlog` / READY（21・22 後） | 8 | 7 | 3.0 | 0.50 | 5.0 | **2.10** | PBI-21, PBI-22 |
+| 3 | [2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | `backlog` / 実施済み・品質ゲート未達で no-go（tract・速度は達成。次は PBI-30 と容量引き上げ） | 8 | 7 | 3.0 | 0.50 | 5.0 | **2.10** | PBI-21, PBI-22 |
 | 4 | [2026-12-20-24-backlog-document-restoration-full-evaluation.md](2026-12-20-24-backlog-document-restoration-full-evaluation.md) | `backlog` / READY（21〜23 後） | 5 | 8 | 2.0 | 0.70 | 3.0 | **3.73** | PBI-21〜23 |
 | 5 | [2026-12-20-25-backlog-independent-rust-restoration-library.md](2026-12-20-25-backlog-independent-rust-restoration-library.md) | `backlog` / READY（24 の go 判定後） | 5 | 7 | 3.0 | 0.65 | 3.0 | **4.55** | PBI-23・24 go |
 | 6 | [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) | `backlog` / READY（PBI-25 公開後・`pdfukei` 0.10.0 以降） | 5 | 9 | 3.0 | 0.70 | 3.0 | **6.30** | PBI-25（公開済みクレート） |

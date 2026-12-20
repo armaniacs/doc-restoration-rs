@@ -1,0 +1,15 @@
+{
+  "seed": 0,
+  "model": {"width": 16, "blocks": [1, 1, 2], "expansion": 2},
+  "patch": 128,
+  "batch": 16,
+  "steps": 40,
+  "lr": 0.002,
+  "weight_decay": 0.0,
+  "ink_weight": 4.0,
+  "ssim_weight": 0.2,
+  "ink_patch_prob": 0.7,
+  "val_every": 20,
+  "val_patches": 32,
+  "device": "auto"
+}
