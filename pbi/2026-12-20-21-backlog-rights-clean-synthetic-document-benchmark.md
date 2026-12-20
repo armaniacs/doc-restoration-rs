@@ -51,7 +51,7 @@ Scenario: 生成データとライセンス台帳を監査し、外部の過去�
 - [ ] **ライセンス・プライバシー**:
   - 外部の過去問 PDF・抽出画像・問題文・個人情報・権利不明フォント/画像を一切入力・同梱しない
   - フォントは OFL 等の再配布可能フォントを固定 URL・SHA-256 付きで指定し、ライセンス表記を manifest と `licenses/` に記録する。フォント本体をコミットする場合はライセンス全文を同梱する
-  - 候補は Noto Sans/Serif JP、BIZ UDPGothic/UDPMincho など OFL 1.1 のもの。IPAex は OFL ではなく IPA フォントライセンスのため、採否と再配布条件を [PBI-28](2026-12-20-28-backlog-external-literature-license-survey.md) の結果で確認し、台帳に別条項として記録してから使う
+  - 候補は未改変の OFL 1.1 フォント（Noto Sans/Serif JP、BIZ UDPGothic/UDPMincho、M PLUS、Klee One）。取得元の `OFL.txt` をそのまま同梱し、改変・サブセット再配布をしない（Noto Sans JP の Google Fonts 版は Reserved Font Name `Source` あり）。IPAex は OFL ではなく IPA フォントライセンス v1.0 のため、使う場合は台帳に別条項として記録し、未改変・契約写し添付を守る。合成データ生成には OFL を優先する。生成画像にはフォントのライセンスを継承させず、フォント本体と生成データのライセンスを分離する（根拠: [調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md) §D。法的助言ではない）
   - 二次劣化・sinc などの拡張劣化は [PBI-29](2026-12-20-29-backlog-second-order-degradation-sinc.md) で追加する（本 PBI の schema はフィールド追加で拡張できる形にしておく）
   - 生成器・スクリプト・生成データのライセンスを明記し（例: リポジトリ Apache-2.0 と整合、データは Apache-2.0 または CC BY 4.0）、外部画像・権利不明データを検出する監査テストを用意する
 - [ ] **再現性・分割**:

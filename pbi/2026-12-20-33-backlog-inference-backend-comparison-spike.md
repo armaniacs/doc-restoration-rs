@@ -28,7 +28,9 @@ Scenario: 純 Rust 制約を満たさない候補を除外する
 
 ## 受け入れ基準
 - [ ] ハーネスは `research/doc-restoration/` 配下の独立 Cargo プロジェクトに置く。製品 `Cargo.toml` を変更しない
-- [ ] 比較対象は PBI-28 の調査結果に基づき選ぶ（候補: `rten`、`burn`、`candle`）。`ort` は参考値としてのみ測り、既定候補にしない
+- [ ] 比較対象は [調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md) §F に基づき `tract-onnx`（0.23.11 と 0.23.12）、`rten` 0.28、`burn-onnx`（Flex）とする。`candle-onnx` は ConvTranspose・DepthToSpace・GroupNorm・LayerNorm 等が未対応のため対象外。`ort` は参考値のみで既定候補にしない
+- [ ] rten は GroupNorm 非対応のため、比較用モデルは LayerNorm か InstanceNorm 構成にする。静的 shape と動的 shape の両方で測り、rten の動的 Resize 不具合（issue 1199）と burn-onnx の `auto_pad=SAME_*` 問題も再現確認する
+- [ ] tract は `tract-linalg` がビルド時に `cc` で C/asm をコンパイルするため、`cargo tree` とクリーン環境のビルドで「純 Rust」の実際の範囲を記録する（AGENTS.md の表現との整合はオーナー判断）
 - [ ] 出力の数値一致（tract との最大絶対誤差）を記録する
 - [ ] 既定バックエンドを変更する提案がある場合は、結果メモに記載しオーナー確認を待つ（AGENTS.md の改訂を伴うため）
 

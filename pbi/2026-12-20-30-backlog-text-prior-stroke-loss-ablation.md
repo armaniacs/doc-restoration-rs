@@ -6,7 +6,7 @@
 ## 優先度
 - 研究ラウンド内順位: PBI-23 の最小ベースライン後
 - RICE 目安: 1.20（Reach=6 / Impact=2.0 / Confidence=0.40 / Effort=4.0）
-- 根拠: 調査メモは TPGSR・Text Gestalt（SFM）・TATT（TSC）の補助損失が推論時のモデルサイズ・遅延を増やさないと述べる。ただし TextZoom（英語）での知見であり、日本語・文書復元への転用は未検証のためアブレーションとして扱う。
+- 根拠: 調査メモは TPGSR・Text Gestalt（SFM）・TATT（TSC）の補助損失が推論コストを増やさないと述べるが、[調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md) §B の一次確認で一部誤りと分かった。TPGSR は推論時に Text Prior モジュールが必要（N=1 で 0.91G から 1.72G FLOPs）、TATT も TP Interpreter が推論経路に残る。学習時のみで推論コスト不変なのは Text Gestalt の SFM と TATT の TSC 損失、および OCR 認識器を使わない Nakaune らの骨格損失。いずれも英語の TextZoom 中心で、日本語・文書復元への転用は未検証のためアブレーションとして扱う。
 
 ## ビジネス価値
 - go 判定の確度を上げる、または効果なしという知見を残せる
@@ -35,7 +35,8 @@ Scenario: 効果がない場合も結果を残す
 ## 受け入れ基準
 - [ ] 研究コードは `research/doc-restoration/` 配下のみ。製品コードと `Cargo.toml` を変更しない
 - [ ] 認識器は合成 train split のみから学習する。外部の事前学習済み認識器（PaddleOCR 等の重み）を損失計算に使わない（AGENTS.md の権利制約）
-- [ ] 比較する損失項: Text Prior 損失、構造一貫性損失、ストローク単位注意の代替（実現可能な簡略版）。各項の重みは val のみで選ぶ
+- [ ] 比較する損失項: 構造一貫性損失（TSC 型）、ストローク/骨格損失（Text Gestalt SFM 型、Nakaune 型の簡略版）、Text Prior 損失（推論時に TP を使わない形のみ）。TPGSR/TATT 型の推論時 TP 注入は推論コストが増えるため対象外。各項の重みは val のみで選ぶ
+- [ ] Text Gestalt（FudanOCR）は LICENSE ファイルなし、重みの条件も不明のため、コード・重みを流用せず自前実装する
 - [ ] 推論時の計算量・ONNX 構成が補助損失の有無で変わらないことをテストで確認する
 - [ ] 日本語文字集合（かな・常用漢字の範囲）への認識器の語彙設計と、未知文字の扱いを記録する
 - [ ] test split は PBI-24 まで読み込まない
