@@ -1,0 +1,53 @@
+# AGENTS.md
+
+`doc-restoration-rs` リポジトリで作業する AI エージェントおよび開発者向けの運用規約です。構成・公開方針は `../orono-tiny-rs`（`armaniacs/orono-tiny-rs`）を参考にしています。
+
+## プロジェクト概要
+
+- **目的**: 権利クリーンな日本語文書復元・超解像モデルと、その独立 Rust クレート実装（クレート名仮称 `doc-restoration`、公開先予定: `https://github.com/armaniacs/doc-restoration-rs`）
+- **研究開発計画**: `docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md`
+- **バックログ**: `pbi/README.md` および `pbi/YYYY-MM-DD-NN-<type>-<slug>.md`。ラウンド台帳は `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md`
+- **調査メモ**: `docs/research/日本語文字超解像とRust実装調査.md`（今後の調査の参考）
+- **`pdfukei` 側の製品統合**: PBI-26 は [pdfukei リポジトリ](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡する。本リポジトリの公開クレートは `pdfukei` に依存しない
+
+## 絶対に守る制約
+
+1. **既定ビルドは純 Rust を維持する**
+   - `cargo build` / `cargo test`（デフォルト feature）は C/C++・OpenCV・ONNX Runtime 等のネイティブ依存なしで通ること。
+   - ネイティブ依存（`ort` など）やネットワーク機能（`download`）は必ず Cargo feature で任意化する。
+   - `tract-onnx 0.23` 系を既定の純 Rust 推論基盤とし、`download` 等の任意 feature でも OpenSSL 等のシステム TLS 依存は避ける。
+2. **モデル重み・実データ・秘密情報をコミットしない**
+   - `.onnx`、`.safetensors`、`.pt`、`.pth`、モデル重み、実務 PDF、個人データを含むスキャン画像、API キー、トークンを git 管理下へ置かない。
+   - 評価用の実スキャン画像は `eval-local/`（`.gitignore` 対象）またはリポジトリ外にのみ配置する。
+   - 学習済みモデルはクレート tarball に同梱せず、固定 URL・SHA-256 マニフェスト・権利クリアなライセンスで別途配布する。
+3. **ライセンス・権利衛生を守る**
+   - 本リポジトリのライセンスは `MIT OR Apache-2.0`。商用利用に支障のある依存クレートや GPL/AGPL コードを入れない。
+   - 外部の過去問 PDF・抽出画像・問題文・個人情報・権利不明フォント/画像/モデルを使用しない。
+   - 合成データ・フォント（OFL 等）・依存クレート・モデル資産のライセンスと来歴を台帳化し、出典・帰属を `NOTICE` に記録する。
+4. **事実と推測を混ぜない**
+   - モデルのテンソル仕様、演算子対応、精度・速度の数値、ライセンス条件は必ず実測・一次情報で裏取りし、未検証事項を「対応済み」「保証済み」と主張しない。
+   - 結果数値は再現可能な設定・seed・環境・結果 JSON と紐づける。
+5. **公開操作を無断で行わない**
+   - ユーザーの明示的な指示なしに `git push`、crates.io publish、GitHub リポジトリ作成/公開、タグ付けを行わない。
+
+## 開発プロセス
+
+- **PBI 駆動 + Outside-In TDD**: 着手前に `pbi/README.md` と対象 PBI の BDD シナリオ・受け入れ基準・実装者向け注記を確認し、Red → Green → Refactor のサイクルで進める。
+- **主成果**: 第一に独立 Rust ライブラリ `doc-restoration` の公開（PBI-25）と、`pdfukei` からの利用（PBI-26）。学会発表・論文（PBI-27）は任意・ON HOLD であり、ライブラリ公開を遅延させない。
+- **研究コードの隔離**: データ生成器・評価ハーネス・学習/ONNX 変換は `research/doc-restoration/` 等に整理し、研究用 Python 依存をクレートの依存へ混入させない。生成物・重み・大容量ログはリポジトリ外へ出力する。
+- **コミット規律**: 対象ファイルを個別に `git add` し、意図が分かる Conventional Commits メッセージを作成する。
+
+## 想定検証コマンド（実装後）
+
+```sh
+# 既定（純 Rust）のビルド・テスト・リント（PBI-25 以降 Cargo 実装後）
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# feature 組み合わせ確認
+cargo check --no-default-features
+cargo check --features download
+```
+
+研究用のテストコマンドは各 PBI の結果メモに記録します。製品側の統合検証は `pdfukei` リポジトリで `RUSTC_WRAPPER="" make ci` / `make e2e-app` を実行します。

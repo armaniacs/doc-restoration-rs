@@ -1,0 +1,27 @@
+doc-restoration-rs
+Copyright (c) 2026 armaniacs
+
+This project is dual-licensed under the MIT License (LICENSE-MIT) or the
+Apache License, Version 2.0 (LICENSE-APACHE), at your option.
+
+This repository is an independent research and Rust library project for
+rights-clean Japanese document restoration. It does NOT bundle model weights,
+training datasets, fonts, or private scan images in the crate or repository.
+Model assets are distributed separately with an explicit license and SHA-256
+manifest.
+
+== Research Notes and References ==
+
+- Japanese text super-resolution and Rust implementation survey note:
+  docs/research/日本語文字超解像とRust実装調査.md
+  (Research reference imported from the owner's supplied notes; cited external
+  works and projects remain subject to their respective licenses and terms.)
+- Related project conventions: armaniacs/orono-tiny-rs
+  https://github.com/armaniacs/orono-tiny-rs (MIT OR Apache-2.0)
+  Note: repository layout and publication/integration conventions reference
+  orono-tiny-rs, without importing its code or model weights.
+
+== Third-Party Attributions ==
+
+Third-party dependencies, fonts, and datasets used by the research or released
+artifacts will be recorded here with their licenses and provenance when added.

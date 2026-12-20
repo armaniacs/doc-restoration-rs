@@ -1,0 +1,35 @@
+# Rust build artifacts
+/target/
+Cargo.lock
+
+# Local model weights and caches (never commit binary weights)
+*.onnx
+*.safetensors
+*.pt
+*.pth
+/models/
+/.cache/
+
+# Local evaluation data and private scan assets (never commit personal/scan data)
+/eval-local/
+/private/
+*.pdf
+
+# Generated research outputs (keep code/specs/tests, not large outputs)
+/research/**/outputs/
+/research/**/datasets/
+/research/**/checkpoints/
+
+# Secrets and local environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Local tooling / agent harness artifacts
+/skills/
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
