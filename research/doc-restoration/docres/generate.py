@@ -15,14 +15,17 @@ import PIL
 from PIL import features
 
 from . import GENERATOR_VERSION, schema
-from .degrade import FAMILIES, apply_degradation, sample_params
+from .degrade import FAMILIES, NEUTRAL, apply_degradation, sample_params
 from .fonts import FONT_MANIFEST, load_font, sha256_file
 from .layout import TEMPLATES, render_page
+from .stages import PROFILES, apply_stages, sample_stages
 
+# Families never cross splits. The second-order profiles differ in strength, so val and
+# test hold out stronger degradations than train sees.
 SPLIT_FAMILIES = {
-    "train": ["blur-lowres", "motion-fade"],
-    "val": ["illum-noise"],
-    "test": ["jpeg-rotate"],
+    "train": ["blur-lowres", "motion-fade", "second-order-mild"],
+    "val": ["illum-noise", "second-order-mid"],
+    "test": ["jpeg-rotate", "second-order-full"],
 }
 DEFAULT_COUNTS = {"train": 8, "val": 4, "test": 4}
 # Pillow stamps the current time into the PDF unless dates are given, which breaks byte equality.
@@ -44,6 +47,9 @@ class GenerationSpec:
     counts: tuple[tuple[str, int], ...] = tuple(DEFAULT_COUNTS.items())
     size_px: tuple[int, int] = (1240, 1754)
     dpi: int = 150
+    # Disables sinc stages in the second-order profiles; all random draws are still made,
+    # so a sinc / no-sinc pair from one seed differs only by sinc.
+    sinc: bool = True
 
 
 def page_seed(base_seed: int, split: str, index: int) -> int:
@@ -90,8 +96,16 @@ def _build_page(root: Path, split: str, index: int, spec: GenerationSpec, font_p
     family = families[index % len(families)]
 
     page = render_page(template_id, spec.size_px, spec.dpi, str(font_path), rng)
-    params = sample_params(family, rng)
-    degraded = apply_degradation(page.image, params, seed)
+    if family in PROFILES:
+        # Multi-stage profiles keep the single-stage params neutral; the stages carry the values.
+        params = dict(NEUTRAL)
+        stages = sample_stages(family, rng, spec.sinc)
+        degraded = apply_stages(page.image, stages, seed)
+        degradation = {"family": family, "params": params, "stages": stages, "sinc": spec.sinc}
+    else:
+        params = sample_params(family, rng)
+        degraded = apply_degradation(page.image, params, seed)
+        degradation = {"family": family, "params": params}
 
     paths = {
         "clean_png": f"clean/{page_id}.png",
@@ -118,7 +132,7 @@ def _build_page(root: Path, split: str, index: int, spec: GenerationSpec, font_p
         "dpi": spec.dpi,
         "size_px": list(spec.size_px),
         "font": {"id": spec.font_id, "sha256": font_sha},
-        "degradation": {"family": family, "params": params},
+        "degradation": degradation,
         "ground_truth": "\n".join(ln["text"] for ln in sorted(lines, key=lambda ln: ln["reading_order"])),
         "lines": lines,
         "topology_regions": page.topology_regions,
@@ -154,7 +168,7 @@ def generate(spec: GenerationSpec) -> Path:
         pages, split_info = [], {}
         for split in schema.SPLITS:
             families = SPLIT_FAMILIES[split]
-            assert all(f in FAMILIES for f in families)
+            assert all(f in FAMILIES or f in PROFILES for f in families)
             seeds = []
             for index in range(counts[split]):
                 meta = _build_page(staging, split, index, spec, font_path, font_sha, families, templates)

@@ -161,7 +161,7 @@ class PageSchemaTest(unittest.TestCase):
 
     def test_staged_degradation_is_optional_extension(self):
         page = make_page()
-        page["degradation"]["stages"] = [{"name": "blur-gaussian", "params": {"sigma": 1.0}}]
+        page["degradation"]["stages"] = [{"name": "future-op", "params": {"x": 1.0}}]
         schema.validate_page(page)
 
     def test_boundary_values_accepted(self):
