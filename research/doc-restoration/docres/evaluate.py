@@ -130,7 +130,8 @@ def _round(obj):
 # ----------------------------------------------------------------- evaluation
 
 def _score_page(meta: dict, root: Path, method_image: Image.Image, method_path: Path | None,
-                ocr: OcrConfig, cer_def: dict, cpu_ms: float | None, workdir: Path) -> dict:
+                ocr: OcrConfig, cer_def: dict, cpu_ms: float | None, workdir: Path,
+                dump_path: Path | None = None) -> dict:
     clean = _load_rgb(root / meta["files"]["clean_png"]["path"])
     mask_img = Image.open(root / meta["files"]["protection_mask_png"]["path"]).convert("L")
     angle = float(meta["degradation"]["params"]["rotation_deg"])
@@ -149,6 +150,9 @@ def _score_page(meta: dict, root: Path, method_image: Image.Image, method_path: 
         method_path = workdir / f"{meta['page_id']}.png"
         method_image.save(method_path)
     text = ocr.run(method_path, meta)
+    if dump_path is not None:
+        dump_path.parent.mkdir(parents=True, exist_ok=True)
+        dump_path.write_text(text, encoding="utf-8")
     entry = {"page_id": meta["page_id"], "family": meta["degradation"]["family"]}
     entry.update(metrics.text_metrics(meta["ground_truth"], text, cer_def))
     entry["topology"] = metrics.topology_counts(metrics.to_gray(ref_rgb), metrics.to_gray(out_rgb), topology_regions)
@@ -173,7 +177,7 @@ def _group(pages: list[dict], cer_def: dict) -> tuple[dict, dict]:
 
 
 def evaluate(dataset: Path, split: str, ocr: OcrConfig, builtin: list[str],
-             external: dict[str, Path], cer_def: dict | None = None) -> dict:
+             external: dict[str, Path], cer_def: dict | None = None, ocr_dump: Path | None = None) -> dict:
     cer_def = cer_def or DEFAULT_CER_DEFINITION
     problems = audit_dataset(dataset)
     if problems:
@@ -210,7 +214,8 @@ def evaluate(dataset: Path, split: str, ocr: OcrConfig, builtin: list[str],
                         raise EvaluationError(f"{name}: output missing for {meta['page_id']}: {path}")
                     out_img, cpu_ms = _load_rgb(path), None
                 try:
-                    pages.append(_score_page(meta, dataset, out_img, path, ocr, cer_def, cpu_ms, workdir))
+                    dump = None if ocr_dump is None else ocr_dump / name / f"{meta['page_id']}.txt"
+                    pages.append(_score_page(meta, dataset, out_img, path, ocr, cer_def, cpu_ms, workdir, dump))
                 except (metrics.MetricError, EvaluationError) as exc:
                     raise EvaluationError(f"{name}/{meta['page_id']}: {exc}") from exc
             by_family, macro = _group(pages, cer_def)
