@@ -49,6 +49,7 @@ python -m docres evaluate /path/to/dataset --out /path/to/report --split val \
 
 - 評価前にデータセットを監査し、問題があれば評価しません。全ページ・全手法の採点が終わるまで `report.json` と `report.md` を書きません。どれか 1 つでも失敗すると、レポートを残さず終了コード 2 で終わります。
 - OCR は外部コマンドです。`<command> <image>` として呼び出し、標準出力の `{"lines":[{"text":"..."}]}` を読みます。エンジン、モデル、版は必須で、レポートに記録します。`--ocr stub-reference` は正解テキストを返すテスト専用の代用で、報告する数値には使いません。
+- `tools/pdfukei_ocr.py` は、インストール済みの `pdfukei` を公開 CLI（`--ocr --dry-run --format json`）で呼ぶアダプタです。画像を単ページ PDF に包んで渡し、行テキストを出力順に返します。`--ocr-command "python /path/to/tools/pdfukei_ocr.py"` と `--ocr-engine`、`--ocr-model`、`--ocr-version "pdfukei <版>"` を指定します。バイナリは `DOCRES_PDFUKEI`、エンジンは `DOCRES_OCR_ENGINE` で切り替えます。
 - 手法は組み込みの `identity`（劣化画像そのまま）と `unsharp`、または `--method-dir NAME=DIR`（`<page_id>.png` を並べた外部出力、`pdfukei --enhance-text` や学習モデルの出力）です。外部出力は劣化画像と同じ寸法である必要があります。
 - test split は封印されており、`--unseal-test` を付けない限り評価できません。
 - `cpu_ms` は組み込み手法の処理時間（プロセス CPU 時間）です。`peak_rss_kb` はハーネスプロセス全体のピーク RSS で、手法ごとの値ではありません。
