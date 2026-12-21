@@ -159,14 +159,72 @@ def validate_degradation_params(params: Any, path: str = "params") -> None:
             _fail(f"{path}.{key}", f"must be within [{lo}, {hi}]")
 
 
+KERNEL_SIZES = tuple(range(7, 22, 2))
+INTERPOLATIONS = ("area", "bilinear", "bicubic")
+
+
+def _span(lo: float, hi: float, hi2: float | None = None) -> dict:
+    """Closed range for pass 1; pass 2 may narrow the upper bound (Real-ESRGAN second stage)."""
+    return {"range": {1: (lo, hi), 2: (lo, hi if hi2 is None else hi2)}}
+
+
+_SIGMA = _span(0.2, 3.0, 1.5)
+_KERNEL = {"choice": KERNEL_SIZES}
+_ANGLE = _span(-math.pi, math.pi)
+_GAUSS = {"sigma_x": _SIGMA, "sigma_y": _SIGMA, "rotation_rad": _ANGLE, "kernel_size": _KERNEL}
+_FLAG = {"choice": (0, 1)}
+
+# Ranges follow Real-ESRGAN's published settings (survey report section C.1).
+STAGE_SPECS: dict[str, dict[str, dict]] = {
+    "blur-gaussian": _GAUSS,
+    "blur-generalized": {**_GAUSS, "beta": _span(0.5, 4.0)},
+    "blur-plateau": {**_GAUSS, "beta": _span(1.0, 2.0)},
+    # The lower cutoff bound depends on kernel_size and final; checked in _stage_extra.
+    "sinc": {"cutoff_rad": _span(math.pi / 5, math.pi), "kernel_size": _KERNEL, "final": _FLAG},
+    "resize": {"scale": _span(0.15, 1.5, 1.2), "interpolation": {"choice": INTERPOLATIONS}},
+    "noise-gaussian": {"sigma": _span(1.0, 30.0, 25.0), "gray": _FLAG},
+    "noise-poisson": {"scale": _span(0.05, 3.0, 2.5), "gray": _FLAG},
+    "jpeg": {"quality": _span(30.0, 95.0)},
+    "restore-size": {},
+}
+
+
+def _validate_stage(value: Any, path: str) -> None:
+    _obj(value, path, {"name": _id, "params": _dict}, {"pass": _enum((1, 2))})
+    spec = STAGE_SPECS.get(value["name"])
+    if spec is None:
+        return  # unknown stage names are tolerated so the schema can be extended
+    params, stage_pass = value["params"], value.get("pass", 1)
+    for key in params:
+        if key not in spec:
+            _fail(f"{path}.params.{key}", "unknown stage parameter")
+    for key, rule in spec.items():
+        where = f"{path}.params.{key}"
+        if key not in params:
+            _fail(where, "missing required field")
+        if "choice" in rule:
+            if params[key] not in rule["choice"] or isinstance(params[key], bool):
+                _fail(where, f"must be one of {list(rule['choice'])}")
+        else:
+            _num(params[key], where)
+            lo, hi = rule["range"][stage_pass]
+            if not lo <= params[key] <= hi:
+                _fail(where, f"must be within [{lo}, {hi}] for pass {stage_pass}")
+    if value["name"] == "sinc":
+        floor = math.pi / 3 if params["final"] or params["kernel_size"] < 13 else math.pi / 5
+        if params["cutoff_rad"] < floor:
+            _fail(f"{path}.params.cutoff_rad", f"must be >= {floor} for this kernel size / final flag")
+
+
 def _degradation(value: Any, path: str) -> None:
     _obj(value, path, {
         "family": _id,
         "params": validate_degradation_params,
     }, {
-        # Ordered stage list reserved for multi-stage degradation; the reader must
-        # tolerate its absence so single-stage datasets stay valid.
-        "stages": _list(lambda v, p: _obj(v, p, {"name": _id, "params": lambda x, q: _dict(x, q)})),
+        # Ordered stage list for multi-stage profiles; absent for single-stage datasets.
+        "stages": _list(_validate_stage),
+        # Whether sinc filtering was enabled for the profile that produced this page.
+        "sinc": _bool,
     })
 
 

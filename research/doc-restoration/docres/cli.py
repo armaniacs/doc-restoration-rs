@@ -26,6 +26,7 @@ def _parser() -> argparse.ArgumentParser:
         g.add_argument(f"--{split}", type=int, default=n, help=f"pages in the {split} split")
     g.add_argument("--size", type=int, nargs=2, metavar=("W", "H"), default=[1240, 1754])
     g.add_argument("--dpi", type=int, default=150)
+    g.add_argument("--no-sinc", action="store_true", help="disable sinc stages in the second-order profiles")
 
     a = sub.add_parser("audit", help="audit a generated dataset; exits non-zero on any problem")
     a.add_argument("dataset", type=Path)
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
             spec = generate.GenerationSpec(
                 out_dir=args.out, fonts_dir=args.fonts_dir, font_id=args.font, base_seed=args.seed,
                 counts=((("train", args.train)), ("val", args.val), ("test", args.test)),
-                size_px=tuple(args.size), dpi=args.dpi)
+                size_px=tuple(args.size), dpi=args.dpi, sinc=not args.no_sinc)
             print(generate.generate(spec))
             return 0
         problems = audit.audit_dataset(args.dataset)
