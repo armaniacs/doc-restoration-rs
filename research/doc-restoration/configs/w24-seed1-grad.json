@@ -1,0 +1,29 @@
+{
+  "seed": 1,
+  "model": {
+    "width": 24,
+    "blocks": [
+      1,
+      1,
+      2
+    ],
+    "expansion": 2
+  },
+  "patch": 128,
+  "batch": 16,
+  "steps": 12000,
+  "lr": 0.002,
+  "weight_decay": 0.0,
+  "ink_weight": 4.0,
+  "ssim_weight": 0.2,
+  "ink_patch_prob": 0.7,
+  "val_every": 500,
+  "val_patches": 64,
+  "device": "auto",
+  "augment": {
+    "prob": 0.5,
+    "illumination_max": 0.2,
+    "noise_sigma_max": 10.0
+  },
+  "grad_weight": 0.5
+}
