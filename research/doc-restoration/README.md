@@ -66,6 +66,33 @@ python -m docres evaluate /path/to/dataset --out /path/to/report --split val \
 - **補助**: PSNR（同一画像は 99 dB と報告）、SSIM（一様窓 7 x 7 の輝度 SSIM で、ガウス窓の標準実装とは値が異なります）。単独で優劣を判定しません。
 - **集計**: 劣化ファミリ別と、ファミリの単純平均（macro）を出力します。率は合計件数から再計算し、対象領域が無い指標は `null` で、既定値で埋めません。
 
+## 学習・ONNX 変換・tract 推論
+
+学習系は PyTorch を使います。研究ディレクトリ内の別 requirements で隔離しており、製品クレートや `make ci` には入りません。
+
+```sh
+uv venv --python 3.12 /path/to/train-venv
+uv pip install --python /path/to/train-venv/bin/python -r requirements-train.txt
+
+# 学習（train で学習、val でモデル選択。test は読みません）
+python -m docres.train --config configs/pilot-w16-aug.json --dataset /path/to/dataset --out /path/to/run
+
+# ONNX 変換と監査（opset 17、静的形状、演算子一覧、SHA-256、ライセンスを .audit.json に記録）
+python -m docres.export --checkpoint /path/to/run/ckpt_best.pt --out /path/to/model.onnx --tile 256
+
+# tract ハーネスのビルド（tract-onnx 0.23.11 固定、独立した Cargo プロジェクト）
+cargo build --release --manifest-path tract-harness/Cargo.toml
+
+# 劣化ページの復元（NumPy のみ。出力は evaluate の --method-dir にそのまま渡せる）
+python -m docres restore /path/to/dataset --onnx /path/to/model.onnx --harness /path/to/docres-tract-harness --out /path/to/restored --split val
+```
+
+- モデルは depthwise-separable U-Net です（BatchNorm、ReLU、ストライド畳み込み、PixelShuffle）。GroupNorm を使わず、全形状を静的にしてあります。BatchNorm は ONNX で畳み込みに畳み込まれ、演算子は Add、Clip、Conv、DepthToSpace、Relu だけです。出力は入力に残差を足して 0 から 1 に丸めます。
+- 学習の損失は、インク画素を重み付けした L1 と SSIM です。重み付けは、紙面の大半を占める白地だけを良くする解を避けるためです。学習中は元画像を変えず、入力にだけ照明の傾きとガウスノイズを確率的に加えます（`augment`）。検証パッチには加えません。
+- 推論は固定タイル（既定 256 x 256、重なり 16）に分けて tract で処理し、重なりは線形の重みで合成します。A4 相当の 150 DPI（1240 x 1754）は 48 タイルです。
+- 学習済みの重みと ONNX は repo に置きません。`.gitignore` が `*.onnx`、`*.pt` を除外します。ライセンス表記（`MIT OR Apache-2.0`）、データ manifest の SHA-256、設定、seed、ログは出力先の `meta.json` と `train_log.jsonl` に残ります。
+- フォント実体、PyTorch、tract ハーネスが必要なテストは `make test-train TRAIN_PYTHON=... DOCRES_FONTS_DIR=... DOCRES_TRACT_HARNESS=...` で実行します。
+
 ## テスト
 
 ```sh

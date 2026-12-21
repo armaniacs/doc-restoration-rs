@@ -24,6 +24,7 @@ Cargo.lock
 __pycache__/
 *.pyc
 /research/**/fonts/
+/research/**/target/
 
 # Secrets and local environment files
 .env

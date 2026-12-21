@@ -6,7 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import audit, evaluate, fonts, generate
+from . import audit, evaluate, fonts, generate, infer, tiling
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -30,6 +30,16 @@ def _parser() -> argparse.ArgumentParser:
 
     a = sub.add_parser("audit", help="audit a generated dataset; exits non-zero on any problem")
     a.add_argument("dataset", type=Path)
+
+    r = sub.add_parser("restore", help="restore degraded pages of a split with an ONNX model through tract")
+    r.add_argument("dataset", type=Path)
+    r.add_argument("--onnx", type=Path, required=True)
+    r.add_argument("--harness", type=Path, required=True, help="binary built from tract-harness/")
+    r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--split", choices=("train", "val", "test"), default="val")
+    r.add_argument("--tile", type=int, default=256)
+    r.add_argument("--overlap", type=int, default=16)
+    r.add_argument("--unseal-test", action="store_true")
 
     e = sub.add_parser("evaluate", help="score restoration methods on a dataset split")
     e.add_argument("dataset", type=Path)
@@ -82,6 +92,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "evaluate":
             return _run_evaluate(args)
+        if args.command == "restore":
+            summary = infer.restore_dataset(args.dataset, args.split, args.onnx, args.harness, args.out,
+                                            args.tile, args.overlap, args.unseal_test)
+            print(f"restored {len(summary['pages'])} pages to {args.out}")
+            return 0
         if args.command == "fetch-fonts":
             for path in fonts.fetch_fonts(args.fonts_dir, args.fonts):
                 print(f"fetched {path}")
@@ -97,7 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"audit: {problem}", file=sys.stderr)
         return 1 if problems else 0
-    except (generate.GenerationError, evaluate.EvaluationError, fonts.FontError, OSError, ValueError) as exc:
+    except (generate.GenerationError, evaluate.EvaluationError, infer.InferenceError, fonts.FontError,
+            tiling.TilingError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
