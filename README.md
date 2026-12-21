@@ -13,6 +13,7 @@
 
 ## ドキュメント
 
+- [紹介サイト（GitHub Pages）](https://armaniacs.github.io/doc-restoration-rs/)（`site/` を `.github/workflows/pages.yml` で公開）
 - [研究開発計画](docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
 - [PBI 台帳](pbi/README.md) / [研究ラウンド台帳](pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
 - [調査メモ: 日本語文字超解像とRust実装調査](docs/research/日本語文字超解像とRust実装調査.md)（受領済みコメント。今後の調査の参考）
