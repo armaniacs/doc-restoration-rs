@@ -8,8 +8,8 @@
 
 | 順序 | ファイル | 概要 | 種別 | 依存 | SP | 状態 |
 |---|---|---|---|---|---|---|
-| 1 | [2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md](2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | 権利明確な合成日本語文書ベンチマーク生成器とライセンス台帳 | backlog | なし | 5 | READY |
-| 2 | [2026-12-20-22-backlog-document-restoration-evaluation-harness.md](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | 文書復元の評価ハーネスと古典ベースライン計測 | backlog | PBI-21 | 5 | READY（21 後） |
+| 1 | [2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md](2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | 権利明確な合成日本語文書ベンチマーク生成器とライセンス台帳 | backlog | なし | 5 | 実装済み（[結果メモ](2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark-results.md)） |
+| 2 | [2026-12-20-22-backlog-document-restoration-evaluation-harness.md](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | 文書復元の評価ハーネスと古典ベースライン計測 | backlog | PBI-21 | 5 | 実装済み・実 OCR 実測待ち（[結果メモ](2026-12-20-22-backlog-document-restoration-evaluation-harness-results.md)） |
 | 3 | [2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | 権利クリーン軽量モデルの学習・ONNX 変換・`tract-onnx` CPU ゲート | backlog | PBI-21, PBI-22 | 8 | READY（21・22 後） |
 | 4 | [2026-12-20-24-backlog-document-restoration-full-evaluation.md](2026-12-20-24-backlog-document-restoration-full-evaluation.md) | 本評価・アブレーション・保護/人手評価・再現成果物 | backlog | PBI-21〜23 | 5 | READY（21〜23 後） |
 | 5 | [2026-12-20-25-backlog-independent-rust-restoration-library.md](2026-12-20-25-backlog-independent-rust-restoration-library.md) | 独立 Rust ライブラリ `doc-restoration` の公開 | backlog | PBI-23・24 go | 5 | READY（24 の go 判定後） |

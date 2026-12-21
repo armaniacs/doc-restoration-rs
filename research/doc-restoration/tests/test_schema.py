@@ -74,9 +74,9 @@ def make_report():
     metrics = {
         "cer": 0.1, "wer": 0.2,
         "hallucination": {"insertions": 1, "substitutions": 2, "deletions": 0, "reference_chars": 30,
-                          "insertion_per_1000": 33.3, "substitution_per_1000": 66.7, "error_line_rate": 0.5},
-        "topology": {"regions_evaluated": 4, "counter_preserved_rate": 0.75,
-                     "diacritic_preserved_rate": 1.0, "component_count_delta_mean": 0.0},
+                          "reference_lines": 2, "error_lines": 1},
+        "topology": {"regions_evaluated": 4, "counter_total": 2, "counter_preserved": 1,
+                     "diacritic_total": 2, "diacritic_preserved": 2, "component_count_delta_sum": 0},
         "protection": {"regions_evaluated": 1, "luminance_delta": 0.01, "hue_delta_deg": 1.0,
                        "saturation_delta": 0.02},
     }
