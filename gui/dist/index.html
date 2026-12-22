@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>doc-restoration</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="toolbar">
+      <div class="toolbar-group">
+        <button id="btn-open" class="primary" type="button">開く</button>
+        <span id="file-label" class="file-label">未選択</span>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="btn-prev" type="button" disabled>&lt;</button>
+        <input id="page-input" class="page-input" type="number" min="1" value="1" disabled>
+        <span id="page-total">/ 0</span>
+        <button id="btn-next" type="button" disabled>&gt;</button>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="mode-split" class="active" type="button">分割</button>
+        <button id="mode-side" type="button">並列</button>
+        <button id="btn-mask" type="button">文字マスク</button>
+      </div>
+
+      <div class="toolbar-group">
+        <button data-zoom="fit" class="zoom-btn active" type="button">全体</button>
+        <button data-zoom="1" class="zoom-btn" type="button">100%</button>
+        <button data-zoom="2" class="zoom-btn" type="button">200%</button>
+        <button data-zoom="4" class="zoom-btn" type="button">400%</button>
+      </div>
+
+      <div class="toolbar-spacer"></div>
+      <span id="app-version" class="version-badge">v-</span>
+    </header>
+
+    <main class="workbench">
+      <section class="stage" id="stage">
+        <div id="dropzone" class="dropzone">
+          <strong>PDF / JPEG / PNG をここへドロップ</strong>
+          <span>または左上の「開く」ボタンから選択してください。</span>
+          <span>処理はすべてローカル端末内で完結します。</span>
+        </div>
+
+        <div id="viewer-viewport" class="viewer-viewport" hidden>
+          <div id="split-frame" class="compare-split-frame">
+            <img id="split-left-img" alt="比較 A">
+            <div id="split-after-clip" class="split-after-clip">
+              <img id="split-right-img" alt="比較 B">
+            </div>
+            <img id="split-mask-img" class="mask-layer" alt="文字マスク" hidden>
+            <div id="split-divider" class="split-divider">
+              <div class="split-handle">&lt;|&gt;</div>
+            </div>
+          </div>
+
+          <div id="side-wrap" class="side-by-side-wrap" hidden>
+            <div id="side-left-frame" class="pane-frame">
+              <span class="pane-tag">A</span>
+              <img id="side-left-img" alt="比較 A">
+            </div>
+            <div id="side-right-frame" class="pane-frame">
+              <span class="pane-tag">B</span>
+              <img id="side-right-img" alt="比較 B">
+              <img id="side-mask-img" class="mask-layer" alt="文字マスク" hidden>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <div id="error-banner" class="error-banner" hidden></div>
+
+        <section class="panel-section">
+          <h2>比較 A（基準側）</h2>
+          <label class="field">
+            <span>方式</span>
+            <select id="left-method">
+              <option value="original" selected>原本</option>
+              <option value="classical">古典</option>
+              <option value="onnx">ONNX</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>倍率</span>
+            <select id="left-scale">
+              <option value="1x" selected>1x</option>
+              <option value="2x">2x</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>領域</span>
+            <select id="left-region">
+              <option value="text-first" selected>文字優先</option>
+              <option value="full-page">全頁一様</option>
+            </select>
+          </label>
+          <div id="left-model-row" class="model-row" hidden>
+            <input id="left-model-path" type="text" placeholder="model.onnx">
+            <button id="left-model-browse" type="button">参照</button>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h2>比較 B（復元・書き出し対象）</h2>
+          <label class="field">
+            <span>方式</span>
+            <select id="right-method">
+              <option value="original">原本</option>
+              <option value="classical" selected>古典</option>
+              <option value="onnx">ONNX</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>倍率</span>
+            <select id="right-scale">
+              <option value="1x" selected>1x</option>
+              <option value="2x">2x</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>領域</span>
+            <select id="right-region">
+              <option value="text-first" selected>文字優先</option>
+              <option value="full-page">全頁一様</option>
+            </select>
+          </label>
+          <div id="right-model-row" class="model-row" hidden>
+            <input id="right-model-path" type="text" placeholder="model.onnx">
+            <button id="right-model-browse" type="button">参照</button>
+          </div>
+          <label class="field">
+            <span>展開 DPI</span>
+            <input id="opt-dpi" type="number" min="36" max="600" value="150">
+          </label>
+          <label class="field">
+            <span>JPEG 品質</span>
+            <input id="opt-quality" type="number" min="1" max="100" value="90">
+          </label>
+        </section>
+
+        <section class="panel-section">
+          <h2>計測・診断</h2>
+          <div id="metrics" class="metrics">
+            <span>未読込</span>
+          </div>
+          <div id="fallback-notice" class="notice" hidden></div>
+        </section>
+
+        <section class="panel-section">
+          <h2>書き出し（比較 B 設定）</h2>
+          <div class="export-actions">
+            <button id="btn-export-page" type="button" disabled>この頁を保存</button>
+            <button id="btn-export-all" class="primary" type="button" disabled>全頁を書き出し</button>
+            <button id="btn-cancel" type="button" hidden>キャンセル</button>
+            <button id="btn-reveal" type="button" hidden>フォルダで表示</button>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <span id="status-text">待機中</span>
+      <div id="progress-track" class="progress-track" hidden>
+        <div id="progress-fill" class="progress-fill"></div>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
