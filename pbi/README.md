@@ -8,8 +8,8 @@
 
 | 順序 | ファイル | 概要 | 種別 | 依存 | SP | 状態 |
 |---|---|---|---|---|---|---|
-| 1 | [2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md](2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md) | Cargo Workspace と純 Rust コアライブラリ `doc-restoration` 先行構築（1x/2x・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX） | backlog | なし | 5 | READY |
-| 2 | [2026-12-23-35-backlog-pure-rust-pdf-image-cli.md](2026-12-23-35-backlog-pure-rust-pdf-image-cli.md) | 純 Rust PDF/JPEG/PNG パイプラインと CLI（共有アプリ層、`restore`/`compare`/`inspect`、2x 物理寸法維持 PDF 再構成） | backlog | PBI-34 | 5 | READY（34 後） |
+| 1 | [2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md](2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md) | Cargo Workspace と純 Rust コアライブラリ `doc-restoration` 先行構築（1x/2x・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX） | backlog | なし | 5 | **完了**（[結果メモ](2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md)） |
+| 2 | [2026-12-23-35-backlog-pure-rust-pdf-image-cli.md](2026-12-23-35-backlog-pure-rust-pdf-image-cli.md) | 純 Rust PDF/JPEG/PNG パイプラインと CLI（共有アプリ層、`restore`/`compare`/`inspect`、2x 物理寸法維持 PDF 再構成） | backlog | PBI-34 | 5 | **READY（着手可）** |
 | 3 | [2026-12-23-36-backlog-tauri-visual-evaluation-gui.md](2026-12-23-36-backlog-tauri-visual-evaluation-gui.md) | Tauri v2 目視評価デスクトップ GUI（D&D・A/B 分割/並列/マスク表示・物理同期ズーム・書き出し・配布基盤） | backlog | PBI-35 | 8 | READY（35 後） |
 | 4 | [2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md](2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md) | 印刷物品質・文字優先の 1x/2x モデル再設計・学習・人間目視評価（OCR/H3/保護指標は自動安全ガード併用） | backlog | PBI-34, PBI-35, PBI-36（準備は先行可） | 8 | READY |
 | 連携 | [2026-12-20-31-backlog-region-limited-and-vertical-text-path.md](2026-12-20-31-backlog-region-limited-and-vertical-text-path.md) | 文字優先領域検出の高度化と縦書き経路の検証（中核拡張へ格上げ） | backlog | PBI-34, PBI-37 連携 | 4 | READY（34/36 後） |
