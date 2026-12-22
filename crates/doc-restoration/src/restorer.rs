@@ -69,6 +69,8 @@ impl Restorer {
                     spec.scale, req.scale
                 )));
             }
+            // Fail fast on missing, corrupt, or tampered models even if the page triggers fallback.
+            self.cache.get_or_build(spec, self.cfg.use_plan_cache)?;
         }
         if let RestorationMethod::Classical(ref ccfg) = req.method {
             ccfg.validate()?;

@@ -1,0 +1,359 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use doc_restoration::{
+    ClassicalConfig, ModelSpec, RegionPolicy, RestorationMethod, RestoreRequest, ScaleMode,
+    TextRegionConfig,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+
+/// Supported input document/image formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputFormat {
+    Pdf,
+    Png,
+    Jpeg,
+}
+
+/// Supported output document/image formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    Pdf,
+    Png,
+    Jpeg,
+}
+
+/// Restoration method choice shared across CLI flags and GUI controls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MethodChoice {
+    Original,
+    Classical,
+    Onnx {
+        model_path: PathBuf,
+        expected_sha256: Option<String>,
+        tile_size: usize,
+        overlap: usize,
+    },
+}
+
+/// Spatial routing policy choice shared across CLI flags and GUI controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RegionChoice {
+    TextFirst,
+    FullPage,
+}
+
+/// Progress update emitted during multi-page restore or compare runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressEvent {
+    pub current_page: usize,
+    pub total_pages: usize,
+    pub phase: String,
+    pub elapsed_ms: u64,
+}
+
+/// Shared typed options for restoring a PDF, JPEG, or PNG.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestoreOptions {
+    pub scale: ScaleMode,
+    pub method: MethodChoice,
+    pub region: RegionChoice,
+    pub classical: ClassicalConfig,
+    pub text_region: TextRegionConfig,
+    pub dpi: f32,
+    pub jpeg_quality: u8,
+    /// Optional 1-based page selection expression (e.g., `"1-3,5"`).
+    pub pages: Option<String>,
+    pub max_input_pixels: u64,
+}
+
+impl Default for RestoreOptions {
+    fn default() -> Self {
+        Self {
+            scale: ScaleMode::X1,
+            method: MethodChoice::Classical,
+            region: RegionChoice::TextFirst,
+            classical: ClassicalConfig::default(),
+            text_region: TextRegionConfig::default(),
+            dpi: 150.0,
+            jpeg_quality: 90,
+            pages: None,
+            max_input_pixels: 25_000_000,
+        }
+    }
+}
+
+impl RestoreOptions {
+    pub fn validate(&self) -> Result<(), AppError> {
+        if !self.dpi.is_finite() || !(36.0..=600.0).contains(&self.dpi) {
+            return Err(AppError::InvalidInput(format!(
+                "dpi must be finite and in 36..=600, got {}",
+                self.dpi
+            )));
+        }
+        if !(1..=100).contains(&self.jpeg_quality) {
+            return Err(AppError::InvalidInput(format!(
+                "jpeg_quality must be in 1..=100, got {}",
+                self.jpeg_quality
+            )));
+        }
+        if self.max_input_pixels == 0 {
+            return Err(AppError::InvalidInput(
+                "max_input_pixels must be >= 1".to_string(),
+            ));
+        }
+        self.classical.validate()?;
+        self.text_region.validate()?;
+        if let MethodChoice::Onnx {
+            ref model_path,
+            ref expected_sha256,
+            tile_size,
+            overlap,
+        } = self.method
+        {
+            let mut spec = ModelSpec::from_path(model_path, self.scale);
+            spec.expected_sha256 = expected_sha256.clone();
+            spec.tile_size = tile_size;
+            spec.overlap = overlap;
+            spec.validate()?;
+        }
+        Ok(())
+    }
+
+    pub fn to_restore_request(&self) -> Result<RestoreRequest, AppError> {
+        self.validate()?;
+        Ok(self.build_request_for_method(&self.method))
+    }
+
+    pub fn build_request_for_method(&self, choice: &MethodChoice) -> RestoreRequest {
+        let method = match choice {
+            MethodChoice::Original => RestorationMethod::Original,
+            MethodChoice::Classical => RestorationMethod::Classical(self.classical.clone()),
+            MethodChoice::Onnx {
+                model_path,
+                expected_sha256,
+                tile_size,
+                overlap,
+            } => {
+                let mut spec = ModelSpec::from_path(model_path, self.scale);
+                spec.expected_sha256 = expected_sha256.clone();
+                spec.tile_size = *tile_size;
+                spec.overlap = *overlap;
+                RestorationMethod::OnnxModel(spec)
+            }
+        };
+        let region = match self.region {
+            RegionChoice::TextFirst => RegionPolicy::TextPrioritized(self.text_region.clone()),
+            RegionChoice::FullPage => RegionPolicy::FullPage,
+        };
+        RestoreRequest {
+            scale: self.scale,
+            method,
+            region,
+        }
+    }
+}
+
+/// Detects supported input format from file extension.
+pub fn detect_input_format(path: &Path) -> Result<InputFormat, AppError> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => Ok(InputFormat::Pdf),
+        "png" => Ok(InputFormat::Png),
+        "jpg" | "jpeg" => Ok(InputFormat::Jpeg),
+        _ => Err(AppError::UnsupportedFormat(format!(
+            "unsupported input extension for {} (expected pdf, png, jpg, or jpeg)",
+            path.display()
+        ))),
+    }
+}
+
+/// Detects supported output format from file extension.
+pub fn detect_output_format(path: &Path) -> Result<OutputFormat, AppError> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => Ok(OutputFormat::Pdf),
+        "png" => Ok(OutputFormat::Png),
+        "jpg" | "jpeg" => Ok(OutputFormat::Jpeg),
+        _ => Err(AppError::UnsupportedFormat(format!(
+            "unsupported output extension for {} (expected pdf, png, jpg, or jpeg)",
+            path.display()
+        ))),
+    }
+}
+
+/// Parses a 1-based page selection string such as `"1-3,5"` into sorted unique page numbers.
+pub fn parse_page_range(spec: &str, total_pages: usize) -> Result<Vec<usize>, AppError> {
+    if total_pages == 0 {
+        return Err(AppError::InvalidInput(
+            "document contains no pages".to_string(),
+        ));
+    }
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput("empty page range".to_string()));
+    }
+    let mut selected = BTreeSet::new();
+    for part in trimmed.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "invalid page token in '{spec}'"
+            )));
+        }
+        if let Some((a, b)) = token.split_once('-') {
+            let start = parse_one_page(a.trim(), total_pages)?;
+            let end = parse_one_page(b.trim(), total_pages)?;
+            if start > end {
+                return Err(AppError::InvalidInput(format!(
+                    "reversed page range '{token}' (start > end)"
+                )));
+            }
+            for p in start..=end {
+                selected.insert(p);
+            }
+        } else {
+            selected.insert(parse_one_page(token, total_pages)?);
+        }
+    }
+    Ok(selected.into_iter().collect())
+}
+
+fn parse_one_page(token: &str, total_pages: usize) -> Result<usize, AppError> {
+    let page: usize = token
+        .parse()
+        .map_err(|_| AppError::InvalidInput(format!("invalid page number '{token}'")))?;
+    if page == 0 || page > total_pages {
+        return Err(AppError::InvalidInput(format!(
+            "page {page} is out of range 1..={total_pages}"
+        )));
+    }
+    Ok(page)
+}
+
+/// Parses comma-separated compare methods: `original`, `classical`, `onnx:<path>`.
+pub fn parse_compare_methods(
+    spec: &str,
+    tile_size: usize,
+    overlap: usize,
+) -> Result<Vec<(String, MethodChoice)>, AppError> {
+    let mut out = Vec::new();
+    let mut onnx_idx = 0usize;
+    for raw in spec.split(',') {
+        let token = raw.trim();
+        if token.is_empty() {
+            return Err(AppError::InvalidInput(format!(
+                "empty method token in '{spec}'"
+            )));
+        }
+        if token.eq_ignore_ascii_case("original") {
+            out.push(("original".to_string(), MethodChoice::Original));
+        } else if token.eq_ignore_ascii_case("classical") {
+            out.push(("classical".to_string(), MethodChoice::Classical));
+        } else if let Some(path_str) = token.strip_prefix("onnx:") {
+            let trimmed = path_str.trim();
+            if trimmed.is_empty() {
+                return Err(AppError::InvalidInput(
+                    "onnx:<path> requires a non-empty model path".to_string(),
+                ));
+            }
+            onnx_idx += 1;
+            let label = format!("onnx-{onnx_idx}");
+            out.push((
+                label,
+                MethodChoice::Onnx {
+                    model_path: PathBuf::from(trimmed),
+                    expected_sha256: None,
+                    tile_size,
+                    overlap,
+                },
+            ));
+        } else {
+            return Err(AppError::InvalidInput(format!(
+                "unknown compare method '{token}' (expected original, classical, or onnx:<path>)"
+            )));
+        }
+    }
+    if out.is_empty() {
+        return Err(AppError::InvalidInput(
+            "at least one compare method is required".to_string(),
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_page_range_handles_singles_ranges_dedup_and_errors() {
+        assert_eq!(parse_page_range("1,3-5,4", 6).unwrap(), vec![1, 3, 4, 5]);
+        assert_eq!(parse_page_range("2", 2).unwrap(), vec![2]);
+        assert!(parse_page_range("0", 3).is_err());
+        assert!(parse_page_range("4", 3).is_err());
+        assert!(parse_page_range("3-1", 5).is_err());
+        assert!(parse_page_range("", 5).is_err());
+        assert!(parse_page_range("1,,2", 5).is_err());
+    }
+
+    #[test]
+    fn parse_compare_methods_validates_entries() {
+        let parsed = parse_compare_methods("original,classical,onnx:/tmp/a.onnx", 256, 16).unwrap();
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].0, "original");
+        assert_eq!(parsed[1].0, "classical");
+        assert_eq!(parsed[2].0, "onnx-1");
+        assert!(parse_compare_methods("onnx:", 256, 16).is_err());
+        assert!(parse_compare_methods("bogus", 256, 16).is_err());
+    }
+
+    #[test]
+    fn restore_options_validate_bounds() {
+        assert!(RestoreOptions::default().validate().is_ok());
+
+        let bad_dpi = RestoreOptions {
+            dpi: 10.0,
+            ..RestoreOptions::default()
+        };
+        assert!(bad_dpi.validate().is_err());
+
+        let bad_q = RestoreOptions {
+            jpeg_quality: 0,
+            ..RestoreOptions::default()
+        };
+        assert!(bad_q.validate().is_err());
+    }
+
+    #[test]
+    fn format_detection_checks_extensions() {
+        assert_eq!(
+            detect_input_format(Path::new("a.PDF")).unwrap(),
+            InputFormat::Pdf
+        );
+        assert_eq!(
+            detect_input_format(Path::new("a.jpg")).unwrap(),
+            InputFormat::Jpeg
+        );
+        assert_eq!(
+            detect_output_format(Path::new("out.png")).unwrap(),
+            OutputFormat::Png
+        );
+        assert!(detect_input_format(Path::new("a.bmp")).is_err());
+        assert!(detect_output_format(Path::new("a.tiff")).is_err());
+    }
+}
