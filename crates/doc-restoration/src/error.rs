@@ -9,9 +9,7 @@ pub enum RestorationError {
     #[error("model load error: {0}")]
     ModelLoadError(String),
 
-    #[error(
-        "image too large: {width}x{height} ({pixels} pixels exceeds limit {max_pixels})"
-    )]
+    #[error("image too large: {width}x{height} ({pixels} pixels exceeds limit {max_pixels})")]
     ImageTooLarge {
         width: u32,
         height: u32,

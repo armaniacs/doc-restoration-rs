@@ -1,0 +1,28 @@
+[package]
+name = "doc-restoration-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.92"
+description = "Shared PDF/JPEG/PNG pipeline and CLI for doc-restoration"
+publish = false
+
+[lib]
+name = "doc_restoration_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "doc-restoration"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+doc-restoration = { path = "../doc-restoration" }
+hayro = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+lopdf = { version = "0.48", default-features = false, features = ["rayon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.27"
+thiserror = "2"
