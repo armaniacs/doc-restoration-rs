@@ -57,6 +57,8 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--ocr-model")
     e.add_argument("--ocr-version")
     e.add_argument("--ocr-params-json", default="{}")
+    e.add_argument("--dump-ocr", type=Path, help="also write raw OCR text to <dir>/<method>/<page_id>.txt "
+                   "(a debugging side output, written as pages are scored)")
     e.add_argument("--cer-aggregation", choices=("micro", "page_mean", "page_median"), default="micro")
     return p
 
@@ -81,7 +83,7 @@ def _run_evaluate(args) -> int:
         external[name] = Path(directory)
     cer_def = dict(evaluate.DEFAULT_CER_DEFINITION, aggregation=args.cer_aggregation)
     builtin = args.methods if args.methods is not None else ([] if external else ["identity"])
-    report = evaluate.evaluate(args.dataset, args.split, ocr, builtin, external, cer_def)
+    report = evaluate.evaluate(args.dataset, args.split, ocr, builtin, external, cer_def, args.dump_ocr)
     for path in evaluate.write_report(report, args.out):
         print(path)
     return 0

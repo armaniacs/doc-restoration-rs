@@ -206,7 +206,7 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
         sched.step()
-        record = {"step": step, "loss": float(loss), "lr": sched.get_last_lr()[0], **parts}
+        record = {"step": step, "loss": float(loss.detach()), "lr": sched.get_last_lr()[0], **parts}
         if step % cfg["val_every"] == 0 or step == cfg["steps"]:
             last_val = evaluate_patches(model, val_data, device, cfg)
             record.update(last_val)

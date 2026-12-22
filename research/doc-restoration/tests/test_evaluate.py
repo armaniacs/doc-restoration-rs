@@ -100,6 +100,13 @@ class HarnessTest(unittest.TestCase):
         self.assertLess(m["psnr_db"], metrics_identical_db())
         self.assertLess(m["ssim"], 1.0)
 
+    def test_dump_ocr_writes_one_text_file_per_method_and_page(self):
+        dump = Path(self.out_tmp.name) / "dump"
+        self.assertEqual(self.run_cli("--ocr", "stub-reference", "--method", "identity", "--dump-ocr", str(dump)), 0)
+        files = sorted((dump / "identity").glob("*.txt"))
+        self.assertEqual(len(files), 5)
+        self.assertTrue(all(f.read_text(encoding="utf-8").strip() for f in files))
+
     def test_test_split_is_sealed(self):
         self.assertEqual(self.run_cli("--ocr", "stub-reference", split="test"), 2)
         self.assertFalse(self.out.exists())
