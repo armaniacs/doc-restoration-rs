@@ -1,3 +1,4 @@
+mod classical;
 pub mod error;
 pub mod types;
 
