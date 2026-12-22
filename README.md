@@ -47,6 +47,31 @@
 
 - **PBI-21**（合成ベンチマーク）、**PBI-22**（評価ハーネス）、**PBI-23**（軽量 1x 試作）、**PBI-24**（OCR 基準本評価・候補 `w24aug` 不採用）、**PBI-28**（外部文献・ライセンス一次調査）、**PBI-29**（二次劣化と sinc）、**PBI-30**（構造系補助損失アブレーション）
 
+## 使い方（ソースビルド）
+
+```sh
+# CLI（純 Rust・WebView 非依存）
+cargo run -p doc-restoration-cli -- inspect path/to/input.pdf
+cargo run -p doc-restoration-cli -- restore path/to/input.pdf -o out-2x.pdf --scale 2x --method classical --region text-first
+cargo run -p doc-restoration-cli -- compare path/to/input.pdf -o compare-out --methods original,classical --scale 1x
+
+# デスクトップ GUI（Tauri v2・ゼロビルド gui/dist/）
+cargo run -p doc-restoration-gui
+./scripts/build-macos-app.sh   # macOS .app バンドル（dist/doc-restoration.app）
+```
+
+### OS 対応と未署名バイナリの初回起動手順
+
+| OS | 状態 | 備考 |
+| --- | --- | --- |
+| macOS（Apple Silicon / arm64） | macOS 11 以降（内蔵 WKWebView） | 未署名ビルドは Gatekeeper が警告します |
+| Windows（x86_64） | Windows 10/11（64-bit）+ WebView2 | 未署名ビルドは SmartScreen が警告します |
+| Linux | ソースビルド | CLI は純 Rust。GUI ビルドのみ `webkit2gtk-4.1` / `gtk3` 開発パッケージが必要 |
+
+- **macOS（Sequoia 15 以降）**: 初回起動でブロックされた場合は **システム設定 → プライバシーとセキュリティ** の下部にある **「このまま開く」** を押し、認証して **「開く」** を選択します。「壊れているため開けません」と出る場合は `xattr -dr com.apple.quarantine /Applications/doc-restoration.app` を実行してください。
+- **Windows**: SmartScreen 警告が出たら **「詳細情報」** → **「実行」** を選択します。
+- 有料のコード署名・公証は現時点のスコープ外です。
+
 ## 制約
 
 - 既定の `cargo build` / `cargo test` は `workspace.default-members`（`doc-restoration` と `doc-restoration-cli`）で純 Rust `tract` 推論を維持し、Tauri WebView 依存は `gui/src-tauri` へ、`ort` 等のネイティブ推論ランタイムは任意 feature へ分離します（`pdfukei` からは無効のままにします）

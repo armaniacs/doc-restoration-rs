@@ -34,24 +34,24 @@ Scenario: 未対応ファイル・破損モデル・キャンセル時に UI が
 ```
 
 ## 受け入れ基準
-- [ ] **ゼロビルド Tauri v2 構成**:
+- [x] **ゼロビルド Tauri v2 構成**:
   - `gui/src-tauri/`（`doc-restoration-gui`）を Workspace メンバに追加し、`default-members` には含めない（既定 `cargo build`/`cargo test` は純 Rust 維持）
   - `gui/dist/{index.html, styles.css, app.js}` は Plain HTML/CSS/ES Modules（`"frontendDist": "../dist"`、`"withGlobalTauri": true`）。`node_modules` / Vite / Webpack を導入しない
   - `gui/dist/styles.css` 冒頭に `[hidden] { display: none !important; }` を置く
   - `gui/src-tauri/src/main.rs` 冒頭に `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` を置く
   - `get_app_version` コマンドで `env!("CARGO_PKG_VERSION")` を返す
-- [ ] **ロジック非重複と非同期設計**:
+- [x] **ロジック非重複と非同期設計**:
   - `gui/src-tauri/src/main.rs` は `doc-restoration-cli` の共有アプリ層を呼ぶ薄い IPC 層に徹し、復元・PDF・バリデーションロジックを複製しない
   - PDF 展開・推論・マスク生成・書き出しは `tauri::async_runtime::spawn_blocking` で実行し、進捗は `doc-restoration://progress` イベントで通知する
   - 展開済みページ画像・直近プレビューは上限付きメモリキャッシュ（有界キャッシュ）で保持する
   - 既定経路で外部通信を行わず、完全ローカルで動作する
-- [ ] **MVP 機能（体感・比較・書き出し）**:
+- [x] **MVP 機能（体感・比較・書き出し）**:
   - PDF/JPEG/PNG の D&D およびファイル選択ダイアログ、ページ送り（前頁・次頁・番号指定）
   - A/B 自由比較（原本 vs 復元、古典 1x vs ONNX 2x、文字優先 vs 全頁一様 等）、ローカル ONNX モデル参照
   - 3 つの表示モード: スライダー分割・並列表示・文字優先マスクオーバーレイ
   - 物理ページ座標を揃えた同期ズーム（全体/100%/200%/400%）とパン
   - 現在ページ（PNG/JPEG）および全ページ（PDF）の書き出し、処理キャンセル、完了後の OS ファイラ表示（`#[cfg(target_os = ...)]` で macOS `open -R` / Windows `explorer /select,`）
-- [ ] **配布基盤（`pdfukei` 流）**:
+- [x] **配布基盤（`pdfukei` 流）**:
   - 純 Python 標準ライブラリのみのアイコン生成スクリプト `scripts/generate-icon.py`（`icon.png`, `icon.icns`, `icon.ico`）
   - `scripts/build-macos-app.sh`、`scripts/e2e-gui.sh`（ファイル確認、`node --check`、`cargo test -p doc-restoration-gui`、`.app`、`plutil -lint`、Mach-O・アイコン確認）
   - 3-OS CI（`ubuntu-latest` コア/CLI、`macos-latest`・`windows-latest` workspace）、未署名バイナリの初回起動手順（macOS Gatekeeper / Windows SmartScreen）の文書化
@@ -108,7 +108,7 @@ find . -maxdepth 4 -not -path '*/.git/*' | sort
 - **スコープ肥大**: 本 PBI が大きくなりすぎたら、先に「ビューア・比較・書き出し」で完了させ、3-OS Release 配布・アテステーションは別 PBI に切り出す。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオに対応する自動テスト（および手動目視スモーク証跡）が完了している
-- [ ] `gui/dist/` がゼロビルド（Node/npm 不使用）で動作し、`default-members` ビルドの純 Rust が維持されている
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js`、`./scripts/e2e-gui.sh`、`make ci` が全緑
-- [ ] 結果メモ（スクリーンショットまたは確認記録。実入試 PDF は含めない）と台帳を更新している
+- [ ] 全 BDD シナリオに対応する自動テスト（および手動目視スモーク証跡）が完了している（自動テスト・`.app` 検証は完了。実画面手動目視スモークは `User Action Required`）
+- [x] `gui/dist/` がゼロビルド（Node/npm 不使用）で動作し、`default-members` ビルドの純 Rust が維持されている
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js`、`./scripts/e2e-gui.sh`、`make ci` が全緑
+- [ ] 結果メモ（スクリーンショットまたは確認記録。実入試 PDF は含めない）と台帳を更新している（結果メモ・台帳は更新済み。実画面手動確認記録のみ待ち）
