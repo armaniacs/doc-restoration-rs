@@ -1,12 +1,18 @@
+#[cfg(any(feature = "tract", test))]
 use std::fs;
+#[cfg(any(feature = "tract", test))]
 use std::path::Path;
 
+#[cfg(any(feature = "tract", test))]
 use sha2::{Digest, Sha256};
 
+#[cfg(any(feature = "tract", test))]
 use crate::error::RestorationError;
+#[cfg(any(feature = "tract", test))]
 use crate::types::{ModelSource, ModelSpec};
 
 /// Computes the lowercase hex SHA-256 digest of `bytes`.
+#[cfg(any(feature = "tract", test))]
 pub(crate) fn compute_sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
@@ -17,6 +23,7 @@ pub(crate) fn compute_sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Reads model bytes from `ModelSource` and verifies `expected_sha256` when supplied.
+#[cfg(any(feature = "tract", test))]
 pub(crate) fn load_and_verify_model_bytes(
     spec: &ModelSpec,
 ) -> Result<(Vec<u8>, String), RestorationError> {
@@ -41,6 +48,7 @@ pub(crate) fn load_and_verify_model_bytes(
     Ok((bytes, actual))
 }
 
+#[cfg(any(feature = "tract", test))]
 fn read_model_file(path: &Path) -> Result<Vec<u8>, RestorationError> {
     let resolved = if path.is_dir() {
         path.join("model.onnx")
@@ -93,6 +101,10 @@ mod backend {
     }
 
     impl PlanCache {
+        pub(crate) fn new() -> Self {
+            Self::default()
+        }
+
         pub(crate) fn get_or_build(
             &self,
             spec: &ModelSpec,
@@ -231,10 +243,13 @@ mod backend {
     use crate::error::RestorationError;
     use crate::types::ModelSpec;
 
-    #[derive(Default)]
     pub(crate) struct PlanCache;
 
     impl PlanCache {
+        pub(crate) fn new() -> Self {
+            Self
+        }
+
         pub(crate) fn get_or_build(
             &self,
             _spec: &ModelSpec,
@@ -260,7 +275,7 @@ mod backend {
 
 pub(crate) use backend::PlanCache;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "tract"))]
 pub(crate) mod test_onnx_builder {
     fn push_varint(buf: &mut Vec<u8>, mut value: u64) {
         while value >= 0x80 {
@@ -381,7 +396,11 @@ pub(crate) mod test_onnx_builder {
         push_bytes(&mut graph, 1, &d2s);
         push_bytes(&mut graph, 2, b"upscale_2x");
         push_bytes(&mut graph, 11, &encode_value_info("x", [1, 3, t, t]));
-        push_bytes(&mut graph, 12, &encode_value_info("y", [1, 3, t * 2, t * 2]));
+        push_bytes(
+            &mut graph,
+            12,
+            &encode_value_info("y", [1, 3, t * 2, t * 2]),
+        );
         wrap_model(graph)
     }
 }

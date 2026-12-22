@@ -301,16 +301,22 @@ mod tests {
 
     #[test]
     fn classical_config_rejects_out_of_range_and_non_finite() {
-        let mut cfg = ClassicalConfig::default();
-        cfg.whiten_strength = 1.1;
+        let cfg = ClassicalConfig {
+            whiten_strength: 1.1,
+            ..ClassicalConfig::default()
+        };
         assert!(cfg.validate().is_err());
 
-        cfg = ClassicalConfig::default();
-        cfg.sharpen_amount = f32::NAN;
+        let cfg = ClassicalConfig {
+            sharpen_amount: f32::NAN,
+            ..ClassicalConfig::default()
+        };
         assert!(cfg.validate().is_err());
 
-        cfg = ClassicalConfig::default();
-        cfg.blur_radius = 0;
+        let cfg = ClassicalConfig {
+            blur_radius: 0,
+            ..ClassicalConfig::default()
+        };
         assert!(cfg.validate().is_err());
     }
 
@@ -336,8 +342,10 @@ mod tests {
 
     #[test]
     fn text_region_and_restorer_configs_reject_invalid_values() {
-        let mut tcfg = TextRegionConfig::default();
-        tcfg.dilate_radius = 17;
+        let tcfg = TextRegionConfig {
+            dilate_radius: 17,
+            ..TextRegionConfig::default()
+        };
         assert!(tcfg.validate().is_err());
 
         let rcfg = RestorerConfig {

@@ -237,7 +237,6 @@ dependencies = [
  "image",
  "rayon",
  "serde",
- "serde_json",
  "sha2",
  "thiserror",
  "tract-onnx",

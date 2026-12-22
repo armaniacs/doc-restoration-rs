@@ -171,17 +171,17 @@ pub(crate) fn merge_rgb_tiles(
         let wx = ramp(out_tile, out_overlap, c.x == x_first, c.x == x_last);
         let oy = c.y * scale;
         let ox = c.x * scale;
-        for ty in 0..out_tile {
+        for (ty, &wy_v) in wy.iter().enumerate().take(out_tile) {
             let py = oy + ty;
             if py >= ph {
                 continue;
             }
-            for tx in 0..out_tile {
+            for (tx, &wx_v) in wx.iter().enumerate().take(out_tile) {
                 let px = ox + tx;
                 if px >= pw {
                     continue;
                 }
-                let w2 = wy[ty] * wx[tx];
+                let w2 = wy_v * wx_v;
                 let dst = py * pw + px;
                 let off = ty * out_tile + tx;
                 acc[dst * 3] += f64::from(tile[off]) * w2;
