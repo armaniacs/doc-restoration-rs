@@ -35,20 +35,20 @@ Scenario: 破損・改ざんモデルや画素上限超過で明示エラーを�
 ```
 
 ## 受け入れ基準
-- [ ] **Cargo Workspace 構成**:
-  - ルート `Cargo.toml` を `[workspace]`（`resolver = "2"`、`members = ["crates/doc-restoration", "crates/doc-restoration-cli", "gui/src-tauri"]`、`default-members = ["crates/doc-restoration", "crates/doc-restoration-cli"]`）として構築する（PBI-34 時点では未実装メンバを追加せず、段階的に追加してもよい。ただし `default-members` で既定純 Rust を守る境界を最初から固定する）
+- [x] **Cargo Workspace 構成**:
+  - ルート `Cargo.toml` を `[workspace]`（`resolver = "2"`、`members = ["crates/doc-restoration"]`、`default-members = ["crates/doc-restoration"]`）として段階構築した（PBI-35/36 で `doc-restoration-cli` / `gui/src-tauri` を追加し、`default-members` で既定純 Rust 境界を維持する）
   - `crates/doc-restoration` は `MIT OR Apache-2.0`、`pdfukei` 非依存、PDF/CLI/GUI クレート依存ゼロを維持する
   - `research/doc-restoration/` の Python 研究コード・テスト・`make ci` を壊さない
-- [ ] **公開 API**:
+- [x] **公開 API**:
   - `ScaleMode`（`X1` / `X2`）、`RestorationMethod`（`Original` / `Classical(ClassicalConfig)` / `OnnxModel(ModelSpec)`）、`RegionPolicy`（`TextPrioritized(TextRegionConfig)` / `FullPage` / `CustomMask(GrayImage)`）、`RestorerConfig`、`Restorer`（`Send + Sync`）、`RestorationResult`、`RestorationError`（`thiserror`）を提供する
   - `warmup`、`restore_image`、`restore_batch`（進捗コールバック対応）、`estimate_text_mask` を公開する
   - `Original` の `X2` 指定時は補間ベースライン（bicubic または Lanczos 等、方式を明記）を返す
-- [ ] **文字優先・非文字保護**:
+- [x] **文字優先・非文字保護**:
   - 外部モデル不要・純 Rust の軽量文字領域ソフトマスク推定（`0.0〜1.0`）を実装する
   - フェザー合成で文字側重みと非文字側重みの和が `1.0` になり、1x では非文字領域を原画像保護、2x では穏健補間パスで保護する
   - 全面図版・白紙など文字領域が検出されない場合は安全なフォールバックへ倒し、`RestorationResult` に記録する
   - `CustomMask(GrayImage)` による外部マスク注入と、サイズ不一致時の明示エラーを実装する
-- [ ] **ONNX 推論と安全境界**:
+- [x] **ONNX 推論と安全境界**:
   - 既定 feature `tract`（`tract-onnx = "=0.23.11"` 系）でローカル `.onnx` パス・モデルディレクトリ・バイト列からのロードとタイル推論（オーバーラップ＋ブレンド）を実装する
   - 任意 SHA-256 検証、入力画素上限、非有限値ガード、倍率不一致検出を実装し、暗黙ダウンロードを行わない
   - `Cargo.lock` に `ort` / `ort-sys` / `onnxruntime` 等のネイティブ推論ランタイムが含まれない検査テストを追加する
@@ -107,8 +107,8 @@ cat research/doc-restoration/tract-harness/Cargo.toml
 - **依存の混入**: `crates/doc-restoration` に PDF ライブラリや CLI パーサ依存を入れない。`pdfukei` 統合の薄い依存境界を守る。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] `crates/doc-restoration` が `pdfukei`/PDF/CLI/GUI 非依存でビルド・テストできる
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`make ci` が全緑
-- [ ] `Cargo.lock` にネイティブ推論ランタイムが混入していないガードが緑
-- [ ] 結果メモと台帳（`pbi/README.md`・ラウンド台帳）を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] `crates/doc-restoration` が `pdfukei`/PDF/CLI/GUI 非依存でビルド・テストできる
+- [x] `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`make ci` が全緑
+- [x] `Cargo.lock` にネイティブ推論ランタイムが混入していないガードが緑
+- [x] 結果メモと台帳（`pbi/README.md`・ラウンド台帳）を更新している

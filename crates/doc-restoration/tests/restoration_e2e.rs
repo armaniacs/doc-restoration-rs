@@ -1,0 +1,369 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use doc_restoration::{
+    ClassicalConfig, ModelSpec, RegionPolicy, RestorationError, RestorationMethod, RestoreRequest,
+    Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
+};
+use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
+#[cfg(feature = "tract")]
+use sha2::{Digest, Sha256};
+
+#[cfg(feature = "tract")]
+fn sha256_hex(bytes: &[u8]) -> String {
+    let d = Sha256::digest(bytes);
+    let mut s = String::with_capacity(64);
+    for b in d {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+fn synthetic_page() -> DynamicImage {
+    let mut img = RgbImage::from_pixel(128, 64, Rgb([236, 234, 228]));
+    // Text-like strokes on left half.
+    for row in [10u32, 26, 42] {
+        for x in (10..56).step_by(6) {
+            for dy in 0..9 {
+                img.put_pixel(x, row + dy, Rgb([90, 90, 90]));
+                img.put_pixel(x + 1, row + dy, Rgb([90, 90, 90]));
+            }
+            for dx in 0..4 {
+                img.put_pixel(x + dx, row + 4, Rgb([90, 90, 90]));
+            }
+        }
+    }
+    // Saturated graphic/photo patch on right half.
+    for y in 12..52 {
+        for x in 76..116 {
+            img.put_pixel(
+                x,
+                y,
+                Rgb([(185 + (x - 76)) as u8, (65 + (y - 12)) as u8, 45]),
+            );
+        }
+    }
+    DynamicImage::ImageRgb8(img)
+}
+
+#[cfg(feature = "tract")]
+mod minimal_onnx {
+    fn varint(buf: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            buf.push((v as u8 & 0x7f) | 0x80);
+            v >>= 7;
+        }
+        buf.push(v as u8);
+    }
+    fn bytes_field(buf: &mut Vec<u8>, field: u64, data: &[u8]) {
+        varint(buf, (field << 3) | 2);
+        varint(buf, data.len() as u64);
+        buf.extend_from_slice(data);
+    }
+    fn int_field(buf: &mut Vec<u8>, field: u64, v: i64) {
+        varint(buf, field << 3);
+        varint(buf, v as u64);
+    }
+    fn value_info(name: &str, dims: [i64; 4]) -> Vec<u8> {
+        let mut shape = Vec::new();
+        for d in dims {
+            let mut dim = Vec::new();
+            int_field(&mut dim, 1, d);
+            bytes_field(&mut shape, 1, &dim);
+        }
+        let mut tt = Vec::new();
+        int_field(&mut tt, 1, 1);
+        bytes_field(&mut tt, 2, &shape);
+        let mut tp = Vec::new();
+        bytes_field(&mut tp, 1, &tt);
+        let mut vi = Vec::new();
+        bytes_field(&mut vi, 1, name.as_bytes());
+        bytes_field(&mut vi, 2, &tp);
+        vi
+    }
+    fn attr_int(name: &str, v: i64) -> Vec<u8> {
+        let mut a = Vec::new();
+        bytes_field(&mut a, 1, name.as_bytes());
+        int_field(&mut a, 3, v);
+        int_field(&mut a, 20, 2);
+        a
+    }
+    fn attr_str(name: &str, v: &str) -> Vec<u8> {
+        let mut a = Vec::new();
+        bytes_field(&mut a, 1, name.as_bytes());
+        bytes_field(&mut a, 4, v.as_bytes()); // AttributeProto.s = field 4
+        int_field(&mut a, 20, 3);
+        a
+    }
+    fn node(inputs: &[&str], outputs: &[&str], op: &str, attrs: &[Vec<u8>]) -> Vec<u8> {
+        let mut n = Vec::new();
+        for i in inputs {
+            bytes_field(&mut n, 1, i.as_bytes());
+        }
+        for o in outputs {
+            bytes_field(&mut n, 2, o.as_bytes());
+        }
+        bytes_field(&mut n, 4, op.as_bytes());
+        for a in attrs {
+            bytes_field(&mut n, 5, a);
+        }
+        n
+    }
+    fn wrap(graph: Vec<u8>) -> Vec<u8> {
+        let mut opset = Vec::new();
+        bytes_field(&mut opset, 1, b"");
+        int_field(&mut opset, 2, 17);
+        let mut m = Vec::new();
+        int_field(&mut m, 1, 8);
+        bytes_field(&mut m, 7, &graph);
+        bytes_field(&mut m, 8, &opset);
+        m
+    }
+    pub fn identity_1x(tile: usize) -> Vec<u8> {
+        let t = tile as i64;
+        let mut g = Vec::new();
+        bytes_field(&mut g, 1, &node(&["x"], &["y"], "Identity", &[]));
+        bytes_field(&mut g, 2, b"id1x");
+        bytes_field(&mut g, 11, &value_info("x", [1, 3, t, t]));
+        bytes_field(&mut g, 12, &value_info("y", [1, 3, t, t]));
+        wrap(g)
+    }
+    pub fn upscale_2x(tile: usize) -> Vec<u8> {
+        let t = tile as i64;
+        let mut g = Vec::new();
+        bytes_field(
+            &mut g,
+            1,
+            &node(
+                &["x", "x", "x", "x"],
+                &["c"],
+                "Concat",
+                &[attr_int("axis", 1)],
+            ),
+        );
+        bytes_field(
+            &mut g,
+            1,
+            &node(
+                &["c"],
+                &["y"],
+                "DepthToSpace",
+                &[attr_int("blocksize", 2), attr_str("mode", "DCR")],
+            ),
+        );
+        bytes_field(&mut g, 2, b"up2x");
+        bytes_field(&mut g, 11, &value_info("x", [1, 3, t, t]));
+        bytes_field(&mut g, 12, &value_info("y", [1, 3, t * 2, t * 2]));
+        wrap(g)
+    }
+}
+
+#[test]
+fn bdd_classical_text_first_restores_1x_and_2x_and_protects_photo() {
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+    let page = synthetic_page();
+    let orig_rgb = page.to_rgb8();
+
+    for scale in [ScaleMode::X1, ScaleMode::X2] {
+        let res = restorer
+            .restore_image(
+                &page,
+                &RestoreRequest {
+                    scale,
+                    method: RestorationMethod::Classical(ClassicalConfig::default()),
+                    region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+                },
+            )
+            .unwrap();
+        let f = scale.factor() as u32;
+        assert_eq!((res.image.width(), res.image.height()), (128 * f, 64 * f));
+        assert!(!res.fallback_triggered);
+        let stats = res.mask_stats.expect("mask stats");
+        assert!(stats.text_pixel_ratio > 0.01);
+
+        if scale == ScaleMode::X1 {
+            let out_rgb = res.image.to_rgb8();
+            assert_eq!(
+                out_rgb.get_pixel(96, 32).0,
+                orig_rgb.get_pixel(96, 32).0,
+                "saturated photo interior must remain protected at 1x"
+            );
+            assert_ne!(
+                out_rgb.get_pixel(10, 14).0,
+                orig_rgb.get_pixel(10, 14).0,
+                "text stroke must be enhanced"
+            );
+        }
+    }
+}
+
+#[test]
+fn bdd_original_mode_and_full_page_and_custom_mask_and_fallback() {
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+    let page = synthetic_page();
+
+    let orig1 = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::Original,
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap();
+    assert_eq!(orig1.image.to_rgb8().as_raw(), page.to_rgb8().as_raw());
+
+    let orig2 = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X2,
+                method: RestorationMethod::Original,
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap();
+    assert_eq!((orig2.image.width(), orig2.image.height()), (256, 128));
+
+    // Uniform image triggers safe fallback.
+    let uniform = DynamicImage::ImageRgb8(RgbImage::from_pixel(64, 64, Rgb([230, 230, 230])));
+    let fb = restorer
+        .restore_image(
+            &uniform,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::Classical(ClassicalConfig::default()),
+                region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            },
+        )
+        .unwrap();
+    assert!(fb.fallback_triggered);
+    assert!(fb.fallback_reason.is_some());
+
+    // Custom mask mismatch returns InvalidInput.
+    let bad_mask = GrayImage::from_pixel(10, 10, Luma([255]));
+    let err = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::Classical(ClassicalConfig::default()),
+                region: RegionPolicy::CustomMask(bad_mask),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, RestorationError::InvalidInput(_)));
+}
+
+#[cfg(feature = "tract")]
+#[test]
+fn bdd_onnx_1x_and_2x_with_sha256_and_warmup() {
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+    let page = synthetic_page();
+
+    let m1 = minimal_onnx::identity_1x(32);
+    let mut s1 = ModelSpec::from_bytes(m1.clone(), ScaleMode::X1);
+    s1.tile_size = 32;
+    s1.overlap = 4;
+    s1.expected_sha256 = Some(sha256_hex(&m1));
+    restorer.warmup(&s1).unwrap();
+    let r1 = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::OnnxModel(s1.clone()),
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap();
+    assert_eq!((r1.image.width(), r1.image.height()), (128, 64));
+
+    let m2 = minimal_onnx::upscale_2x(32);
+    let mut s2 = ModelSpec::from_bytes(m2.clone(), ScaleMode::X2);
+    s2.tile_size = 32;
+    s2.overlap = 4;
+    s2.expected_sha256 = Some(sha256_hex(&m2));
+    let r2 = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X2,
+                method: RestorationMethod::OnnxModel(s2),
+                region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            },
+        )
+        .unwrap();
+    assert_eq!((r2.image.width(), r2.image.height()), (256, 128));
+
+    // Tampered SHA-256 must fail explicitly.
+    s1.expected_sha256 = Some("f".repeat(64));
+    let err = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::OnnxModel(s1),
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, RestorationError::ModelLoadError(_)));
+}
+
+#[test]
+fn bdd_errors_on_pixel_limit_and_missing_model_and_supports_send_sync_batch() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Restorer>();
+
+    let limited = Restorer::new(RestorerConfig {
+        max_input_pixels: 1000,
+        ..RestorerConfig::default()
+    })
+    .unwrap();
+    let page = synthetic_page();
+    let err = limited
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::Classical(ClassicalConfig::default()),
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err, RestorationError::ImageTooLarge { .. }));
+
+    let missing = ModelSpec::from_path("/nonexistent/model.onnx", ScaleMode::X1);
+    let restorer = Arc::new(Restorer::new(RestorerConfig::default()).unwrap());
+    let err2 = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::OnnxModel(missing),
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(err2, RestorationError::ModelLoadError(_)));
+
+    let done = AtomicUsize::new(0);
+    let pages = vec![page.clone(), page.clone(), page];
+    let results = restorer.restore_batch(
+        &pages,
+        &RestoreRequest {
+            scale: ScaleMode::X1,
+            method: RestorationMethod::Classical(ClassicalConfig::default()),
+            region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+        },
+        |_completed, total| {
+            assert_eq!(total, 3);
+            done.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(Result::is_ok));
+    assert_eq!(done.load(Ordering::Relaxed), 3);
+}
