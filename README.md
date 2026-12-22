@@ -1,40 +1,58 @@
 # doc-restoration-rs
 
-権利クリーンな日本語文書復元・超解像モデルと、その独立 Rust クレート実装（仮称 `doc-restoration`）のための研究開発リポジトリです。
+スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
-> 現在のステータス: **初期計画・PBI・調査メモ・外部文献ライセンス調査（PBI-28）登録済み（実装未着手）**。PBI-21〜25・PBI-28〜33 と任意 PBI-27 をこのリポジトリで進めます。モデル推論クレート・学習済み重み・評価ハーネスはまだ実装されていません。
+> 現在のステータス: **原点回帰の設計確定・PBI-34〜37 起票済み（Rust 実装・CLI・GUI 未着手）**。ラウンド 1（PBI-21〜24、28〜30）では合成データ基盤・評価ハーネス・軽量 1x 試作・OCR 基準の本評価まで完了しました（候補 `w24aug` は OCR 基準ゲート未達で不採用）。ラウンド 2 では主目的を人間目視の印刷物品質へ戻し、CLI・GUI の器を先に立ち上げます。
 
-## 目的
+## 目的と方針
 
-- 権利明確な合成日本語文書データのみを使い、軽量・CPU 実用（既定の純 Rust `tract` 推論、150 DPI 片面 2〜3 秒/頁を目安）な文書復元モデルを研究開発する
-- 研究成果を、`orono-tiny-rs` と同型の **独立した Rust 向けライブラリ**（`MIT OR Apache-2.0`、モデル資産は tarball 外・固定 URL/SHA-256）として公開する
-- 公開クレートを `pdfukei` が exact pin 依存として利用できるようにする。`pdfukei` 側の製品統合（PBI-26）は [pdfukei リポジトリの PBI-26](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡し、**`pdfukei` 0.10.0 以降での利用を予定**する（0.9.9 には含めない）
-- 学会発表・論文・技術記事は主目的としません。利用可能な実装・評価基盤・ドキュメントを公開することを優先し、価値ある成果が得られた場合のみ任意で行います（PBI-27・ON HOLD）
+- **人間目視主軸・OCR は副次的**: 目指すのは「本番の印刷物のようにくっきり・はっきりした文字」です。OCR 認識率の向上は副次的な恩恵と位置づけ、ラウンド 1 の OCR・字形忠実度（H3）・保護指標は、字形破綻や図版劣化を自動検知する安全ガードとして活用します
+- **文字優先（Text-First）と図版保護**: 文字領域と非文字領域（写真・図版・網掛け・余白）をソフトマスクで分離してフェザー合成し、文字はくっきり整えつつ図版や写真の不自然な破綻を防ぎます。誤読の焼き付きリスクがあるテキスト条件付き生成・再描画は採用しません
+- **1x 復元と 2x 超解像の両対応**: 同一解像度での鮮鋭化・濃淡復元（1x）と、低解像度スキャンの高精細化（2x 超解像）の両方を扱い、PDF 出力では 2x 時も元の物理ページ寸法（pt）を維持して実効解像度を 2 倍にします
+- **CLI と GUI を同梱**: PDF・JPEG・PNG を読み込み、原本・古典処理・1x/2x モデル・文字優先/全頁一様をスライダー分割・並列表示・マスクオーバーレイ・物理座標同期ズームで直接見比べられる CLI（`doc-restoration-cli`）と Tauri v2 デスクトップ GUI（`doc-restoration-gui`）を同梱します
+- **独立 Rust ライブラリと `pdfukei` 連携**: コア推論ライブラリ `crates/doc-restoration` は `pdfukei` や PDF/CLI/GUI に依存しない純 Rust クレート（`MIT OR Apache-2.0`、モデル重みは tarball 外・固定 URL/SHA-256）として公開します。`pdfukei` 側の製品統合（PBI-26）は [pdfukei リポジトリの PBI-26](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡し、**`pdfukei` 0.10.0 以降での利用を予定**します（0.9.9 には含めない）
+- **論文・学会発表は任意**: 学会発表・論文・技術記事は主目的としません。利用可能な実装・評価基盤・ドキュメントを優先し、価値ある成果が得られた場合のみ任意で行います（PBI-27・ON HOLD）
+
+## 構成（3 メンバ Cargo Workspace・予定）
+
+- `crates/doc-restoration`: 公開純 Rust ライブラリ（1x/2x 抽象、印刷物調古典処理、文字優先マスク＆フェザー合成、`tract-onnx 0.23` 推論。`pdfukei`/PDF/CLI/GUI 非依存）
+- `crates/doc-restoration-cli`: 共有アプリ層（純 Rust PDF/JPEG/PNG 入出力・オプション検証・進捗通知）＋ CLI バイナリ（`restore` / `compare` / `inspect`）
+- `gui/src-tauri` + `gui/dist/`: Tauri v2 デスクトップ GUI（ゼロビルド Vanilla HTML/CSS/ES Modules、Node/npm 不使用）
+- `research/doc-restoration/`: Python 研究コード・合成データ生成・学習・自動安全ガード評価（隔離維持）
 
 ## ドキュメント
 
+- [人間目視主軸・文字優先・CLI/GUI 同梱 設計書（2026-12-23・現行正本）](docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)
 - [紹介サイト（GitHub Pages）](https://armaniacs.github.io/doc-restoration-rs/)（`site/` を `.github/workflows/pages.yml` で公開）
-- [研究開発計画](docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
 - [PBI 台帳](pbi/README.md) / [研究ラウンド台帳](pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
+- [研究開発計画（2026-12-20・ラウンド 1 記録）](docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
+- [PBI-24 結果メモ（ラウンド 1 本評価）](pbi/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md)
 - [調査メモ: 日本語文字超解像とRust実装調査](docs/research/日本語文字超解像とRust実装調査.md)（受領済みコメント。今後の調査の参考）
 - [外部文献・ライセンス調査レポート（PBI-28）](docs/research/2026-12-20-external-literature-license-survey.md)
 
-## 想定する実行順
+## ロードマップ
 
-1. **PBI-21**: 権利明確な合成日本語文書ベンチマーク生成器とライセンス台帳
-2. **PBI-22**: 文書復元の評価ハーネスと PBI-15 古典ベースライン計測
-3. **PBI-23**: 権利クリーン軽量モデルの学習・ONNX 変換・`tract-onnx` CPU ゲート
-4. **PBI-24**: 本評価・アブレーション・保護/人手評価・再現成果物
-5. **PBI-25（主成果）**: 独立 Rust ライブラリ `doc-restoration` の公開（クレート名・リポジトリ名は仮称）
-6. **PBI-26（pdfukei 側・`pdfukei` 0.10.0 以降）**: `pdfukei` の独立ライブラリ依存・統合
-7. **PBI-27（任意・ON HOLD）**: 研究成果の発信（学会発表／技術記事／論文ドラフト）
+### ラウンド 2（現行主シーケンス: 器を先に立ち上げ、目視ループで磨く）
+
+1. **PBI-34**: Cargo Workspace と純 Rust コアライブラリ `doc-restoration` の先行構築（1x/2x・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX）
+2. **PBI-35**: 純 Rust PDF/JPEG/PNG パイプラインと CLI（`restore` / `compare` / `inspect`、2x 物理寸法維持 PDF 再構成）
+3. **PBI-36**: Tauri v2 目視評価デスクトップ GUI（D&D・A/B 分割/並列/マスク表示・物理同期ズーム・書き出し・配布基盤）
+4. **PBI-37**: 印刷物品質・文字優先の 1x/2x モデル再設計・学習・人間目視評価（OCR/H3/保護指標は自動安全ガードとして併用）
+   - 連携拡張: **PBI-31**（文字優先領域検出の高度化・縦書き経路）、**PBI-32**（権利クリーンな実プリント→実スキャン目視評価セット）
+5. **PBI-25（公開仕上げ）**: 目視主判定＋安全ガード通過後の crates.io 公開・公式モデルマニフェスト・ベンチ・`pdfukei` 連携仕上げ
+6. **PBI-26（`pdfukei` 側・`pdfukei` 0.10.0 以降）**: `pdfukei` の独立ライブラリ依存・統合
+7. **任意**: **PBI-33**（推論バックエンド比較、低優先）、**PBI-27**（研究成果の発信、ON HOLD）
+
+### ラウンド 1（完了・基盤資産として維持）
+
+- **PBI-21**（合成ベンチマーク）、**PBI-22**（評価ハーネス）、**PBI-23**（軽量 1x 試作）、**PBI-24**（OCR 基準本評価・候補 `w24aug` 不採用）、**PBI-28**（外部文献・ライセンス一次調査）、**PBI-29**（二次劣化と sinc）、**PBI-30**（構造系補助損失アブレーション）
 
 ## 制約
 
-- モデル重み・ONNX バイナリ・実スキャン PDF・個人情報・権利不明データをコミットしないでください。モデル資産は固定 URL・SHA-256・権利クリアなライセンスで別途配布します
-- 既定ビルドは純 Rust `tract` feature を維持し、`ort` 等のネイティブランタイムは既定 OFF・`pdfukei` からは無効のままにします
-- ライセンスは `MIT OR Apache-2.0` です
+- 既定の `cargo build` / `cargo test` は `workspace.default-members`（`doc-restoration` と `doc-restoration-cli`）で純 Rust `tract` 推論を維持し、Tauri WebView 依存は `gui/src-tauri` へ、`ort` 等のネイティブ推論ランタイムは任意 feature へ分離します（`pdfukei` からは無効のままにします）
+- モデル重み・ONNX バイナリ・実スキャン PDF・個人情報・権利不明データをコミットしません。モデル資産は固定 URL・SHA-256・権利クリアなライセンスで別途配布し、既定経路で外部通信しません
 - 外部の過去問 PDF・抽出画像・問題文・権利不明フォント/画像は使用しません
+- ライセンスは `MIT OR Apache-2.0` です
 
 ## 参考
 
