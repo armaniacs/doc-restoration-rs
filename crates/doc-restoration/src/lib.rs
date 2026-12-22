@@ -1,5 +1,6 @@
 mod classical;
 pub mod error;
+mod mask;
 pub mod types;
 
 pub use error::RestorationError;
