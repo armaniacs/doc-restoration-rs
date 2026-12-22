@@ -1,6 +1,7 @@
 mod classical;
 pub mod error;
 mod mask;
+mod onnx;
 mod tiling;
 pub mod types;
 
