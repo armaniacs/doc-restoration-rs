@@ -49,10 +49,15 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("dataset", type=Path)
     p.add_argument("out_dir", type=Path)
-    p.add_argument("--split", default="val", choices=("train", "val"))
+    p.add_argument("--split", default="val", choices=("train", "val", "test"))
+    p.add_argument("--unseal-test", action="store_true",
+                   help="required to process the sealed test split")
     p.add_argument("--strength", type=float, default=0.5)
     p.add_argument("--extra", nargs="*", default=[], help="extra pdfukei flags, e.g. --whiten --darken-ink")
     args = p.parse_args()
+    if args.split == "test" and not args.unseal_test:
+        print("pdfukei_enhance: the test split is sealed; pass --unseal-test to process it", file=sys.stderr)
+        return 2
     manifest = json.loads((args.dataset / "manifest.json").read_text(encoding="utf-8"))
     entries = sorted((e for e in manifest["pages"] if e["split"] == args.split), key=lambda e: e["page_id"])
     if not entries:

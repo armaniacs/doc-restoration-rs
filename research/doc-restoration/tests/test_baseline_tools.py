@@ -20,10 +20,15 @@ ENHANCE = TOOLS / "pdfukei_enhance.py"
 def write_dataset(root: Path, size=(60, 40)) -> None:
     (root / "degraded").mkdir(parents=True)
     (root / "meta").mkdir()
-    Image.new("RGB", size, "white").save(root / "degraded" / "val-0000.png")
-    meta = {"dpi": 150, "files": {"degraded_png": {"path": "degraded/val-0000.png"}}}
-    (root / "meta" / "val-0000.json").write_text(json.dumps(meta), encoding="utf-8")
-    manifest = {"pages": [{"page_id": "val-0000", "split": "val", "meta_path": "meta/val-0000.json"}]}
+    entries = []
+    for split in ("val", "test"):
+        page_id = f"{split}-0000"
+        Image.new("RGB", size, "white").save(root / "degraded" / f"{page_id}.png")
+        meta = {"page_id": page_id, "dpi": 150, "files": {"degraded_png": {"path": f"degraded/{page_id}.png"}}}
+        rel = f"meta/{page_id}.json"
+        (root / rel).write_text(json.dumps(meta), encoding="utf-8")
+        entries.append({"page_id": page_id, "split": split, "meta_path": rel})
+    manifest = {"pages": entries}
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
@@ -41,10 +46,10 @@ class EnhanceAdapterTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def run_adapter(self, binary: Path):
+    def run_adapter(self, binary: Path, *extra: str):
         env = dict(os.environ, DOCRES_PDFUKEI=str(binary))
         return subprocess.run([sys.executable, "-I", str(ENHANCE), str(self.dir / "ds"), str(self.dir / "out"),
-                               "--strength", "0.7"], capture_output=True, text=True, env=env)
+                               "--strength", "0.7", *extra], capture_output=True, text=True, env=env)
 
     def test_passthrough_binary_yields_same_size_png_and_expected_flags(self):
         binary = self.fake(
@@ -60,6 +65,17 @@ class EnhanceAdapterTest(unittest.TestCase):
         proc = self.run_adapter(self.fake("sys.exit(3)"))
         self.assertEqual(proc.returncode, 1)
         self.assertFalse((self.dir / "out" / "val-0000.png").exists())
+
+    def test_test_split_is_sealed_until_unsealed(self):
+        binary = self.fake(
+            "a = sys.argv[1:]\n"
+            "shutil.copy(a[0], a[a.index('-o') + 1])")
+        proc = self.run_adapter(binary, "--split", "test")
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse((self.dir / "out" / "test-0000.png").exists())
+        proc = self.run_adapter(binary, "--split", "test", "--unseal-test")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((self.dir / "out" / "test-0000.png").exists())
 
 
 class RegressionLinesTest(unittest.TestCase):

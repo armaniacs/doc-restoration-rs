@@ -4,9 +4,10 @@ Each cell of a method output is cropped using the generator's own cell geometry 
 against templates rendered from the dataset font. A cell that the clean page classifies
 correctly but a method output classifies as another character is a glyph substitution
 introduced by degradation or restoration, which the OCR-based proxy cannot separate from
-OCR misreads.
+OCR misreads. On rotated pages, every method except `clean` is assumed to be in the
+degraded orientation and is rotated back to the clean page geometry before cropping.
 
-Usage: glyph_fidelity.py <dataset> --fonts-dir DIR [--split val] NAME=DIR [NAME=DIR ...]
+Usage: glyph_fidelity.py <dataset> --fonts-dir DIR [--split val] [--unseal-test] NAME=DIR [NAME=DIR ...]
 The method `degraded` (the dataset's degraded PNG) and `clean` are always included.
 """
 import argparse
@@ -21,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from docres import fonts  # noqa: E402
+from docres.degrade import PAPER_FILL  # noqa: E402
 
 
 def cell_boxes(line):
@@ -79,10 +81,11 @@ def evaluate(dataset, templates, methods, split="val"):
     matrices = {}
     out = {name: {} for name in methods}
     for meta in metas:
-        if abs(meta["degradation"]["params"].get("rotation_deg", 0.0)) > 1e-9:
-            continue
+        angle = float(meta["degradation"]["params"].get("rotation_deg", 0.0))
         for name, resolver in methods.items():
             image = Image.open(resolver(meta)).convert("RGB")
+            if angle and name != "clean":
+                image = image.rotate(-angle, resample=Image.BICUBIC, fillcolor=PAPER_FILL)
             rows = []
             for line in meta["lines"]:
                 geo = cell_boxes(line)
@@ -115,15 +118,22 @@ def summarize(results, baseline="degraded"):
     for name, pages in results.items():
         fixed = regressed = 0
         flips = Counter()
+        by_family = defaultdict(lambda: {"cells": 0, "fixed": 0, "regressed": 0})
         for pid, rows in pages.items():
-            for (ch, p, _), (_, b, _) in zip(rows, base[pid]):
+            for (ch, p, family), (_, b, _) in zip(rows, base[pid]):
+                by_family[family]["cells"] += 1
                 if p == ch and b != ch:
                     fixed += 1
+                    by_family[family]["fixed"] += 1
                 elif p != ch and b == ch:
                     regressed += 1
+                    by_family[family]["regressed"] += 1
                     flips[(ch, p)] += 1
         summary[name]["vs_" + baseline] = {"fixed": fixed, "regressed": regressed,
                                            "top_regressions": [[a, b, n] for (a, b), n in flips.most_common(8)]}
+        summary[name]["by_family_vs_" + baseline] = {
+            family: {**counts, "flipped_per_1000": 1000.0 * counts["regressed"] / counts["cells"]}
+            for family, counts in sorted(by_family.items())}
     return summary
 
 
@@ -145,9 +155,14 @@ def main(argv=None):
     p.add_argument("dataset", type=Path)
     p.add_argument("method", nargs="*", help="NAME=DIR with <page_id>.png outputs")
     p.add_argument("--fonts-dir", type=Path, required=True)
-    p.add_argument("--split", default="val", choices=("train", "val"))
+    p.add_argument("--split", default="val", choices=("train", "val", "test"))
+    p.add_argument("--unseal-test", action="store_true",
+                   help="required to evaluate the sealed test split")
     p.add_argument("--json", type=Path, help="also write the summary as JSON")
     args = p.parse_args(argv)
+    if args.split == "test" and not args.unseal_test:
+        print("glyph_fidelity: the test split is sealed; pass --unseal-test to evaluate it", file=sys.stderr)
+        return 2
     try:
         font_path, spec = fonts.load_font(args.fonts_dir, "biz-udpgothic-regular")
     except fonts.FontError as exc:

@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -27,6 +28,9 @@ class CellBoxesTest(unittest.TestCase):
     def test_ruby_and_irregular_lines_are_skipped(self):
         self.assertIsNone(glyph_fidelity.cell_boxes({"bbox": [0, 0, 75, 25], "text": "あいう", "vertical": False, "ruby": [{}]}))
         self.assertIsNone(glyph_fidelity.cell_boxes({"bbox": [0, 0, 70, 25], "text": "あいう", "vertical": False}))
+
+    def test_test_split_is_sealed_until_unsealed(self):
+        self.assertEqual(glyph_fidelity.main(["/nonexistent", "--fonts-dir", "/nonexistent", "--split", "test"]), 2)
 
 
 @needs_font
@@ -65,6 +69,26 @@ class FidelityTest(unittest.TestCase):
         extra = {"blur": lambda m: blur_dir / f"{m['page_id']}.png"}
         summary = glyph_fidelity.summarize(glyph_fidelity.evaluate(self.dataset, self.templates, self.methods(extra)))
         self.assertLess(summary["blur"]["accuracy"], summary["clean"]["accuracy"])
+
+    def test_rotated_pages_are_rotated_back_and_scored(self):
+        rot = Path(self.tmp.name) / "rot"
+        (rot / "meta").mkdir(parents=True)
+        (rot / "clean").mkdir()
+        (rot / "degraded").mkdir()
+        meta = json.loads((self.dataset / "meta/val-0000.json").read_text(encoding="utf-8"))
+        meta["degradation"]["params"]["rotation_deg"] = 1.5
+        (rot / "meta/val-0000.json").write_text(json.dumps(meta), encoding="utf-8")
+        clean = Image.open(self.dataset / "clean/val-0000.png").convert("RGB")
+        clean.save(rot / "clean/val-0000.png")
+        clean.rotate(1.5, resample=Image.BICUBIC, fillcolor=glyph_fidelity.PAPER_FILL).save(
+            rot / "degraded/val-0000.png")
+        methods = {"clean": lambda m: rot / m["files"]["clean_png"]["path"],
+                   "degraded": lambda m: rot / m["files"]["degraded_png"]["path"]}
+        results = glyph_fidelity.evaluate(rot, self.templates, methods)
+        self.assertTrue(results["degraded"]["val-0000"])
+        summary = glyph_fidelity.summarize(results)
+        self.assertEqual(summary["clean"]["accuracy"], 1.0)
+        self.assertIn(meta["degradation"]["family"], summary["degraded"]["by_family_vs_degraded"])
 
 
 if __name__ == "__main__":
