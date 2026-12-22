@@ -110,7 +110,8 @@ done
 - enhance 0.8（160 ページ）: 84 秒（0.525 秒/頁、pdfukei 起動と pdftoppm を含む）。
 - 評価ハーネス: orono-tiny は 960 件（160 ページ x 6 手法）を 23:36:58 から 23:57:37 に処理（約 20.6 分）、pp-ocrv6 は 23:57:37 から 00:28:09（約 30.5 分）。OCR 呼び出し込みの平均は約 1.3 秒/件と約 1.9 秒/件。
 - glyph fidelity（test 160 ページ、6 手法）: 17 秒。
-- 検証: `make -C /Users/yaar/Playground/doc-restoration-rs ci` は終了コード 0（207 テスト、skip 61、docs の CP932 検査を含む）。`make test-train` も終了コード 0。製品コード（`src/`、`gui/`、`Cargo.toml`、`tests/`）は変更していない。
+- 再現マニフェスト: `research/doc-restoration/manifests/pbi24-test-eval.json`。データセット manifest、3 モデルの設定・checkpoint・ONNX・監査 JSON、評価レポート 2 本、字形忠実度 JSON、依存ファイルの SHA-256、環境、ライセンス、再現コマンドを記録する。成果物ルート `/tmp/docres-pbi24` に対して `tools/audit_repro.py research/doc-restoration/manifests/pbi24-test-eval.json --root /tmp/docres-pbi24` を実行し、終了コード 0 を確認した。ルートには dataset、configs、checkpoints、requirements、Cargo.lock をシンボリックリンクで配置して監査した。
+- 検証: `make -C /Users/yaar/Playground/doc-restoration-rs ci` は終了コード 0（215 テスト、skip 61、docs の CP932 検査を含む）。`make test-train` も終了コード 0。製品コード（`src/`、`gui/`、`Cargo.toml`、`tests/`）は変更していない。
 
 ## 結果
 
@@ -302,7 +303,8 @@ w24aug の上位反転は `。` から `、` が 18 字、`の` から `こ` が
 | OCR 生テキストと回帰例 | `/tmp/docres-pbi24/ocr-orono/`、`ocr-ppocr/`、`regression-lines-*.md`、`transitions-*.md` | evaluate --dump-ocr、regression_lines、char_transitions |
 | データセット正本と manifest SHA-256 | `/tmp/docres-ds-test/manifest.json` | docres generate |
 | ONNX とハッシュ | `/tmp/docres-pbi24/models/<name>/model.audit.json` | docres.export |
+| 再現マニフェストと成果物監査 | `research/doc-restoration/manifests/pbi24-test-eval.json` | `tools/audit_repro.py <manifest> --root /tmp/docres-pbi24` |
 
 ## 次の判断
 
-PBI-24 の本評価は完了したが、候補 `w24aug` は不採用のため、PBI-25 の独立 Rust ライブラリ公開と PBI-26 の pdfukei 統合はこの結果を前提に別途判断する。次に試すなら、second-order-full の字形忠実度を上げる損失・前処理、pp-ocrv6 の過剰読み替えを抑える選択的適用、保護領域の色保持の改善が候補になる。いずれも新しい事前固定の評価条件で行う。
+PBI-24 の本評価は完了したが、候補 `w24aug` は不採用のため、PBI-25 の独立 Rust ライブラリ公開と PBI-26 の pdfukei 統合は着手せず、オーナー判断待ちとする。任意発信 PBI-27 は ON HOLD のままとする。次に試すなら、second-order-full の字形忠実度を上げる損失・前処理、pp-ocrv6 の過剰読み替えを抑える選択的適用、保護領域の色保持の改善が候補になる。いずれも新しい事前固定の評価条件で行う。
