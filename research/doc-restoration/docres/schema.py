@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import PurePosixPath
 from typing import Any, Callable
 
 PAGE_SCHEMA = "docres.page/1"
 MANIFEST_SCHEMA = "docres.manifest/1"
 EVAL_REPORT_SCHEMA = "docres.eval-report/1"
+REPRO_MANIFEST_SCHEMA = "docres.repro-manifest/1"
 
 SPLITS = ("train", "val", "test")
 ORIENTATIONS = ("horizontal", "vertical", "mixed")
@@ -433,3 +435,150 @@ def validate_eval_report(report: Any) -> None:
     names = [m["name"] for m in report["methods"]]
     if len(set(names)) != len(names):
         _fail("report.methods", "method names must be unique")
+
+
+def _rel_path(value: Any, path: str) -> None:
+    _nonempty_str(value, path)
+    p = PurePosixPath(value)
+    if p.is_absolute() or ".." in p.parts or p.as_posix() != value:
+        _fail(path, "must be a normalized relative path without '..'")
+
+
+def _dict_of(item: Callable[[Any, str], None]) -> Callable[[Any, str], None]:
+    def check(value: Any, path: str) -> None:
+        if not isinstance(value, dict):
+            _fail(path, "expected object")
+        for key, v in value.items():
+            if not isinstance(key, str) or not key:
+                _fail(path, "keys must be non-empty strings")
+            item(v, f"{path}.{key}")
+    return check
+
+
+def _file_ref(value: Any, path: str) -> None:
+    _obj(value, path, {"path": _rel_path, "sha256": _sha256})
+
+
+def _unique_ids(value: Any, path: str) -> None:
+    if not isinstance(value, list) or not value:
+        _fail(path, "expected non-empty array")
+    for i, v in enumerate(value):
+        _id(v, f"{path}[{i}]")
+    if len(set(value)) != len(value):
+        _fail(path, "duplicate id")
+
+
+def _unique_strings(value: Any, path: str) -> None:
+    if not isinstance(value, list) or not value:
+        _fail(path, "expected non-empty array")
+    for i, v in enumerate(value):
+        _nonempty_str(v, f"{path}[{i}]")
+    if len(set(value)) != len(value):
+        _fail(path, "duplicate value")
+
+
+def _size_px(value: Any, path: str) -> None:
+    if not isinstance(value, list) or len(value) != 2:
+        _fail(path, "expected [width, height]")
+    for i, v in enumerate(value):
+        _int(v, f"{path}[{i}]")
+
+
+def _cer_definition(value: Any, path: str) -> None:
+    _obj(value, path, {
+        "unicode_normalization": _enum(("none", "NFC", "NFKC")),
+        "strip_whitespace": _bool,
+        "denominator": _enum(("reference_length", "max_length")),
+        "aggregation": _enum(("micro", "page_mean", "page_median")),
+    })
+
+
+def validate_repro_manifest(manifest: Any) -> None:
+    """Validate a reproduction/artifact manifest (docres.repro-manifest/1)."""
+    _obj(manifest, "manifest", {
+        "schema": lambda v, p: v == REPRO_MANIFEST_SCHEMA or _fail(p, f"must equal {REPRO_MANIFEST_SCHEMA}"),
+        "evaluation": lambda v, p: _obj(v, p, {
+            "split": _enum(SPLITS),
+            "families": _unique_ids,
+            "methods": _unique_ids,
+            "ocr": _unique_ids,
+            "candidate": _id,
+            "pbi15": _id,
+            "cer_definition": _cer_definition,
+        }),
+        "dataset": lambda v, p: _obj(v, p, {
+            "path": _rel_path,
+            "manifest_sha256": _sha256,
+            "generator_version": _nonempty_str,
+            "seed": _int,
+            "counts": lambda v, q: _obj(v, q, {s: _int for s in SPLITS}),
+            "size_px": _size_px,
+            "dpi": _enum(DPI_VALUES),
+            "font": lambda v, q: _obj(v, q, {
+                "id": _id, "sha256": _sha256, "license": _nonempty_str, "license_file_sha256": _sha256,
+            }),
+            "license": lambda v, q: _obj(v, q, {
+                "generated_data": _nonempty_str, "generator_code": _nonempty_str,
+            }),
+        }),
+        "models": _dict_of(lambda v, p: _obj(v, p, {
+            "config": _file_ref,
+            "checkpoint": _file_ref,
+            "onnx": _file_ref,
+            "audit": _file_ref,
+            "license": _nonempty_str,
+            "opset": _int,
+            "operators": _unique_strings,
+            "parameters": _int,
+        })),
+        "results": _dict_of(lambda v, p: _obj(v, p, {
+            "report": _file_ref,
+            "dump_dir": _rel_path,
+            "ocr": lambda v, q: _obj(v, q, {
+                "engine": _nonempty_str, "model": _nonempty_str, "version": _nonempty_str,
+            }),
+        })),
+        "glyph_fidelity": lambda v, p: _obj(v, p, {
+            "path": _rel_path, "sha256": _sha256, "methods": _unique_ids,
+        }),
+        "environment": _dict_of(_nonempty_str),
+        "dependencies": lambda v, p: _obj(v, p, {
+            "requirements": _file_ref,
+            "requirements_train": _file_ref,
+            "tract_harness_cargo_lock": _file_ref,
+            "licenses": _list(lambda v, q: _obj(v, q, {
+                "name": _nonempty_str, "version": _nonempty_str, "license": _nonempty_str,
+            })),
+        }),
+        "licenses": lambda v, p: _obj(v, p, {
+            "repository_code": _nonempty_str,
+            "generated_data": _nonempty_str,
+            "model": _nonempty_str,
+            "font": lambda v, q: _obj(v, q, {"id": _id, "license": _nonempty_str}),
+        }),
+        "commands": _dict_of(_nonempty_str),
+    })
+    evaluation = manifest["evaluation"]
+    if evaluation["candidate"] not in evaluation["methods"] or evaluation["pbi15"] not in evaluation["methods"]:
+        _fail("manifest.evaluation", "candidate and pbi15 must be listed in methods")
+    if set(manifest["results"]) != set(evaluation["ocr"]):
+        _fail("manifest.results", "OCR keys must match evaluation.ocr")
+    if evaluation["candidate"] not in manifest["models"]:
+        _fail("manifest.models", "candidate model must be present")
+    if not set(manifest["glyph_fidelity"]["methods"]) <= set(evaluation["methods"]):
+        _fail("manifest.glyph_fidelity.methods", "methods must be listed in evaluation.methods")
+    dataset = manifest["dataset"]
+    if not 0 <= dataset["seed"] <= 99999:
+        _fail("manifest.dataset.seed", "must be within [0, 99999]")
+    if any(v < 0 for v in dataset["counts"].values()):
+        _fail("manifest.dataset.counts", "counts must be >= 0")
+    if any(v < PAGE_SIZE_RANGE_PX[0] or v > PAGE_SIZE_RANGE_PX[1] for v in dataset["size_px"]):
+        _fail("manifest.dataset.size_px", "size out of range")
+    for name, model in manifest["models"].items():
+        if model["opset"] <= 0 or model["parameters"] <= 0:
+            _fail(f"manifest.models.{name}", "opset and parameters must be positive")
+    if not manifest["dependencies"]["licenses"]:
+        _fail("manifest.dependencies.licenses", "at least one dependency must be listed")
+    for key in ("generate", "export_restore", "enhance", "evaluate", "aggregate"):
+        if key not in manifest["commands"]:
+            _fail(f"manifest.commands.{key}", "missing required command")

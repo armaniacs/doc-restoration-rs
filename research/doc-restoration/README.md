@@ -55,6 +55,7 @@ python -m docres evaluate /path/to/dataset --out /path/to/report --split val \
 - `--dump-ocr DIR` を付けると、手法ごとの OCR 生テキストを `DIR/<手法>/<page_id>.txt` に保存します。`tools/regression_lines.py <dataset> DIR --candidate NAME` は、基準手法（既定は `identity`）と候補の行単位の修正・回帰を数えます。`tools/char_transitions.py <dataset> DIR --candidate NAME` は、正解文字ごとの ok / sub / del 状態遷移（悪化・回復）を集計します。
 - `tools/glyph_fidelity.py <dataset> --fonts-dir DIR --json OUT.json [NAME=DIR ...]` は OCR 非依存の字形忠実度をテンプレート照合で測ります。回転ページは `clean` 以外の手法を劣化向きとみなして戻してから照合し、ファミリ別の反転率を JSON に出力します。`--split test` は `--unseal-test` が必要です。
 - `tools/gate_summary.py <dataset> --report OCR=REPORT --dump OCR=DIR --glyph OCR=JSON` は、同一ページの評価レポート・OCR ダンプ・字形忠実度 JSON から、事前定義のハルシネーションゲートと補助ゲート H1 から H3、状態遷移をファミリ別・OCR 別に判定します。候補と PBI-15 ベースラインは `--candidate`、`--pbi15` で指定します。
+- `tools/audit_repro.py <manifest.json> --root DIR` は再現マニフェスト（`docres.repro-manifest/1`）と成果物を監査します。データセット manifest、モデルの設定・checkpoint・ONNX・監査 JSON、評価レポート、字形忠実度、依存ファイルの SHA-256 と schema、OCR/手法/劣化ファミリの整合、ライセンス台帳を検査し、正常なら 0、問題があれば 1、入力エラーなら 2 で終了します。マニフェストは `manifests/` に置きます。
 - test split は封印されており、`--unseal-test` を付けない限り評価・復元・enhance・字形照合できません。
 - `cpu_ms` は組み込み手法の処理時間（プロセス CPU 時間）です。`peak_rss_kb` はハーネスプロセス全体のピーク RSS で、手法ごとの値ではありません。
 
