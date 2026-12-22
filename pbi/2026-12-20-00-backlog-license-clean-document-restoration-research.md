@@ -26,8 +26,8 @@
 | 順位 | PBI | 種別 / 状態 | SP | R | I | C | E | RICE | 依存 |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---|
 | 1 | [2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md](2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md) | `backlog` / **DONE**（[結果メモ](2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md)） | 5 | 8 | 3.0 | 0.80 | 3.0 | **6.40** | なし |
-| 2 | [2026-12-23-35-backlog-pure-rust-pdf-image-cli.md](2026-12-23-35-backlog-pure-rust-pdf-image-cli.md) | `backlog` / **READY（着手可）** | 5 | 8 | 3.0 | 0.70 | 3.0 | **5.60** | PBI-34 |
-| 3 | [2026-12-23-36-backlog-tauri-visual-evaluation-gui.md](2026-12-23-36-backlog-tauri-visual-evaluation-gui.md) | `backlog` / **READY（35 後）** | 8 | 8 | 3.0 | 0.75 | 3.75 | **4.80** | PBI-35 |
+| 2 | [2026-12-23-35-backlog-pure-rust-pdf-image-cli.md](2026-12-23-35-backlog-pure-rust-pdf-image-cli.md) | `backlog` / **DONE**（[結果メモ](2026-12-23-35-backlog-pure-rust-pdf-image-cli-results.md)） | 5 | 8 | 3.0 | 0.70 | 3.0 | **5.60** | PBI-34 |
+| 3 | [2026-12-23-36-backlog-tauri-visual-evaluation-gui.md](2026-12-23-36-backlog-tauri-visual-evaluation-gui.md) | `backlog` / **READY（着手可）** | 8 | 8 | 3.0 | 0.75 | 3.75 | **4.80** | PBI-35 |
 | 4 | [2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md](2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md) | `backlog` / **READY**（目視は 34〜36 後） | 8 | 8 | 3.0 | 0.60 | 3.20 | **4.50** | PBI-34〜36（準備は先行可） |
 | 5 | [2026-12-20-25-backlog-independent-rust-restoration-library.md](2026-12-20-25-backlog-independent-rust-restoration-library.md) | `backlog` / HOLD（PBI-37 目視 go 待ち・先行構築は 34） | 5 | 7 | 3.0 | 0.65 | 3.0 | **4.55** | PBI-34, PBI-37 目視 go |
 | 6 | [2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) | `backlog` / HOLD（PBI-25 未着手のため、`pdfukei` 0.10.0 以降） | 5 | 9 | 3.0 | 0.70 | 3.0 | **6.30** | PBI-25（公開済みクレート） |

@@ -34,21 +34,21 @@ Scenario: 暗号化 PDF や破損 PDF・不正オプションでは明示エラ�
 ```
 
 ## 受け入れ基準
-- [ ] **ワークスペースと責務分離**:
+- [x] **ワークスペースと責務分離**:
   - `crates/doc-restoration-cli` を Workspace メンバ（および `default-members`）に追加する
   - `lib.rs` に型付きオプション（`AppOptions::validate()` 等）、PDF/JPEG/PNG 入出力、ページ範囲解析、復元・比較・検査の共有ワークフロー、進捗コールバックを集約する
   - `main.rs` は CLI 引数パースと `lib.rs` 呼び出し・表示のみの薄い層にする（後の PBI-36 GUI と重複ゼロにする）
-- [ ] **純 Rust PDF パイプライン**:
+- [x] **純 Rust PDF パイプライン**:
   - 着手時の初期スパイクで、MIT/Apache-2.0 の純 Rust PDF レンダラ候補（`hayro` 等）のライセンス・描画精度・依存ツリー・純 Rust ビルド可否を実測し、採用クレートと制約を記録する
   - 入力経路 1: 単一埋め込みスキャン画像ページは不要な再サンプリングを避けて直接抽出する
   - 入力経路 2: 複合画像・ベクタ文字・図形・回転を含むページは選定した純 Rust レンダラで指定 DPI（既定 150 DPI）へ展開する
   - 出力経路: `lopdf` 等で PDF を再構成し、2x 超解像時も元の物理ページ寸法（pt）を維持して実効解像度（DPI）を 2 倍にする
   - JPEG/PNG 入力は `image` で直接読み込み、PNG（既定）または JPEG（`--jpeg-quality` 指定可）で出力する
-- [ ] **CLI サブコマンド**:
+- [x] **CLI サブコマンド**:
   - `doc-restoration restore <input> -o <output> [--scale 1x|2x] [--method classical|onnx] [--model <path>] [--region text-first|full-page] [--pages 1-5] [--dpi 150] [--jpeg-quality 90]`
   - `doc-restoration compare <input> -o <dir> --methods original,classical,onnx:<path> [--scale 1x|2x] [--region text-first|full-page] [--pages 1-5] [--dpi 150]`
   - `doc-restoration inspect <input>`（PDF ページ数・物理寸法 pt・埋め込み画像解像度・推定 DPI の表示）
-- [ ] **安全性・エラー処理**:
+- [x] **安全性・エラー処理**:
   - 暗号化 PDF・破損 PDF・未対応拡張子・不正ページ範囲・欠落モデル・画素上限超過を構造化エラーで明示する
   - ファイル書き出しは一時ファイル経由のアトミック置換とし、失敗時に部分ファイルを残さない
   - フォールバック発生（全面図版等）時は CLI ログへ明記する
@@ -106,8 +106,8 @@ find . -maxdepth 4 -not -path '*/.git/*' | sort
 - **共有層への CLI 依存漏れ**: `lib.rs` が標準出力への `println!` や `std::process::exit` に依存すると PBI-36 GUI から再利用できなくなる。結果は戻り値とコールバックで返す。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] 純 Rust PDF レンダラ選定結果（ライセンス・依存・制約）が結果メモに記録されている
-- [ ] 2x 出力 PDF の物理寸法不変＋画素数 2 倍が自動テストで検証されている
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`make ci` が全緑
-- [ ] 結果メモと台帳（`pbi/README.md`・ラウンド台帳）を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] 純 Rust PDF レンダラ選定結果（ライセンス・依存・制約）が結果メモに記録されている
+- [x] 2x 出力 PDF の物理寸法不変＋画素数 2 倍が自動テストで検証されている
+- [x] `cargo fmt --all -- --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`make ci` が全緑
+- [x] 結果メモと台帳（`pbi/README.md`・ラウンド台帳）を更新している
