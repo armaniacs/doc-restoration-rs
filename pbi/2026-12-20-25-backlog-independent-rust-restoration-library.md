@@ -1,12 +1,14 @@
-# PBI: 独立 Rust ライブラリ `doc-restoration` の公開（別リポジトリ `doc-restoration-rs`）
+# PBI: 独立 Rust ライブラリ `doc-restoration` の公開仕上げ（crates.io 公開・公式モデルマニフェスト）
+
+> スコープ整理注記（2026-12-23）: [2026-12-23 設計書](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md) に基づき、Cargo Workspace と `crates/doc-restoration` の先行構築（1x/2x 抽象・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX 読込）は **PBI-34** へ分離した。本 PBI（PBI-25）は、**PBI-37 の人間目視主判定と自動安全ガードを通過した公式モデル確定後の crates.io 公開・固定 URL/SHA-256 マニフェスト・ベンチ・`pdfukei` 連携ドキュメント仕上げ**を担当する。
 
 ## ユーザーストーリー
 Rust 開発者・文書処理アプリのメンテナとして、権利クリーンな日本語文書復元モデルの推論実装を、`pdfukei` に依存しない再利用可能な Rust クレート（`orono-tiny-rs` / `orono-tiny` と同型の独立ライブラリ）として使いたい、なぜならモデル・ライセンス・API・ベンチマークを独立にバージョン管理・公開でき、`pdfukei` を含む任意の Rust アプリが crates.io 経由で薄く利用できるようにしたいから
 
 ## 優先度
-- 研究ラウンド内順位: 5 / 6（PBI-21〜24 の成果と go 判定に依存。完了後 PBI-26 で `pdfukei` が利用する）
+- ラウンド 2 内順位: 5 / 6（PBI-34 先行構築および PBI-37 の人間目視主判定＋自動安全ガード通過後に実施。完了後 PBI-26 で `pdfukei` が利用する）
 - RICE 目安: 4.55（Reach=7 / Impact=3.0 / Confidence=0.65 / Effort=3.0）
-- 根拠: 研究で得られた実装結果を `pdfukei` の内部モジュールに閉じず、`orono-tiny-rs` と同様に独立した Rust 向けライブラリとして公開する方針が確定した。`pdfukei` は公開後のクレートを exact pin で依存する。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
+- 根拠: 本リポジトリ自体を 3 メンバ Workspace とし、`crates/doc-restoration` を `orono-tiny-rs` と同様に独立した公開 Rust クレートとして仕上げる方針へ更新した（先行実装は PBI-34、CLI は PBI-35、GUI は PBI-36、モデル改善は PBI-37）。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、現行設計は [2026-12-23 設計書](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
 
 ## ビジネス価値
 - 権利クリーンな文書復元モデルと純 Rust 推論を、任意の Rust アプリが利用できる独立クレートとして公開できる（`pdfukei` への密結合や推論ロジックの重複を避ける）

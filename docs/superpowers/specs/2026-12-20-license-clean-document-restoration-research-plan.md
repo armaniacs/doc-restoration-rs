@@ -1,7 +1,8 @@
 # 権利クリーンな日本語文書復元・超解像の研究開発計画（独立 Rust ライブラリ公開・実装利用優先）
 
 作成日: 2026-12-20
-ステータス: 研究開発計画確定・PBI 起票済み（実装未着手）
+ステータス: ラウンド 1 研究開発計画（完了・履歴記録。2026-12-23 に上位設計へ改定）
+改定注記（2026-12-23）: 主目的を「人間の目で見て本番の印刷物のようにくっきり近づける」原点へ戻し、文字優先（Text-First）・1x/2x 両対応・CLI/Tauri v2 GUI 同梱の上位設計 [2026-12-23-human-centric-text-first-restoration-design.md](2026-12-23-human-centric-text-first-restoration-design.md) へ改定した。本書はラウンド 1（PBI-21〜24、28〜30）の計画・記録として保持する。
 ラウンド台帳: [pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md](../../../pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
 関連:
 - 前段の製品ゲート結果: [PBI-16 Phase 1 ゲート結果メモ](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-16-learned-document-restoration-phase1-gate-results.md)
