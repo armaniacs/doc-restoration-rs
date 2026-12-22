@@ -150,7 +150,10 @@ mod tests {
         for (w, h) in [(1, 1), (4, 3)] {
             let tiny = RgbImage::from_pixel(w, h, Rgb([200, 200, 200]));
             assert_eq!(restore_classical_1x(&tiny, &cfg).dimensions(), (w, h));
-            assert_eq!(restore_classical_2x(&tiny, &cfg).dimensions(), (w * 2, h * 2));
+            assert_eq!(
+                restore_classical_2x(&tiny, &cfg).dimensions(),
+                (w * 2, h * 2)
+            );
         }
     }
 }
