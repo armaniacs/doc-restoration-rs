@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f1e9">
+  <title>doc-restoration | 権利クリーンな日本語文書復元を、純 Rust で</title>
+  <meta name="description" content="劣化した日本語文書画像を、文字を捏造せずに復元する軽量モデルと Rust クレートの研究開発プロジェクト。現在は研究段階で、クレートは未公開です。">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="#">doc-restoration</a>
+      <nav aria-label="主要">
+        <a href="#what">概要</a>
+        <a href="#features">特徴</a>
+        <a href="#results">現状の実測</a>
+        <a href="#roadmap">ロードマップ</a>
+        <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="hero">
+      <h1>劣化した日本語文書を、<br>字を作らずに復元する。</h1>
+      <p class="lead">スキャンや撮影で荒れた日本語文書の画像を、読みやすく整えるための軽量モデルと、それを動かす純 Rust のクレートを作る研究開発プロジェクトです。</p>
+      <p class="status"><strong>現在のステータス: 研究段階。</strong>クレート <code>doc-restoration</code>（仮称）は未公開で、学習済みモデルも配布していません。品質ゲートは未達で、製品に組み込める水準にはまだありません。</p>
+    </div>
+
+    <section id="what">
+      <h2>これは何か</h2>
+      <p>OCR の前処理として、ぼけ・ノイズ・照明ムラ・低解像度で読みにくくなった文書画像を復元します。目指すのは「きれいに見える」ことより、<strong>文字を読み間違えず、字形を捏造しない</strong>ことです。復元によって別の字に見える、存在しない画線が生える、といった失敗を指標で測り、悪化したら採用しません。</p>
+      <p>成果は独立した Rust クレートとして公開する予定で、OCR ライブラリ <code>pdfukei</code> から 0.10.0 以降で使うことを想定しています。</p>
+    </section>
+
+    <section id="features">
+      <h2>特徴</h2>
+      <div class="grid">
+        <div class="card"><h3>権利クリーンな学習</h3><p>学習データは合成した日本語文書のみ。フォントは OFL 等の来歴を台帳化し、外部の過去問 PDF や権利不明の画像・モデルは使いません。</p></div>
+        <div class="card"><h3>既定ビルドは純 Rust</h3><p>推論は <code>tract-onnx</code>。OpenCV や ONNX Runtime などのネイティブ依存は、任意の feature に限ります。</p></div>
+        <div class="card"><h3>重みは別配布</h3><p>モデル重みはクレートに同梱せず、固定 URL と SHA-256 マニフェストで配布する方針です。</p></div>
+        <div class="card"><h3>CPU で実用</h3><p>幅 16 の試作モデルは 80,819 パラメータで、A4 相当 150 DPI の 1 頁を約 1.6 秒で処理しました（Apple M1、単一ストリーム、PBI-23）。</p></div>
+        <div class="card"><h3>事実と推測を分ける</h3><p>数値は設定・seed・環境・結果 JSON と紐づけて記録します。未検証の事項を「対応済み」とは書きません。</p></div>
+        <div class="card"><h3>MIT OR Apache-2.0</h3><p>リポジトリのライセンスはデュアルライセンスです。GPL/AGPL の依存は入れません。</p></div>
+      </div>
+    </section>
+
+    <section id="results">
+      <h2>現状の実測</h2>
+      <p>合成データの val 160 頁（2 ファミリ各 80 頁）で、復元後の文字誤り率（CER）を pdfukei 0.9.9 の OCR で測った予備評価です（PBI-30）。</p>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>手法</th><th>CER</th><th>挿入+置換 /1000 字（identity との差）</th></tr></thead>
+          <tbody>
+            <tr><td>identity（無処理）</td><td>0.1661</td><td>-</td></tr>
+            <tr><td>w16aug（基準）</td><td>0.1299</td><td>+38.4</td></tr>
+            <tr><td>勾配損失を追加</td><td>0.1204</td><td>+27.4</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>CER は下がりましたが、挿入+置換は無処理より多く、<strong>字形を誤らせない条件（厳格ゲート）は未達</strong>です。学習 seed による揺れ（macro CER の標準偏差 約 0.005）も効果と同程度のため、小さな差は確定していません。実スキャンでの評価もまだありません。</p>
+      <p class="note">詳細と再現手順: <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/2026-12-20-30-backlog-text-prior-stroke-loss-ablation-results.md">PBI-30 結果メモ</a> / <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype-results.md">PBI-23 結果メモ</a></p>
+    </section>
+
+    <section id="roadmap">
+      <h2>ロードマップ</h2>
+      <ol class="road">
+        <li>合成ベンチマーク生成器とライセンス台帳（PBI-21）</li>
+        <li>評価ハーネスと古典ベースライン（PBI-22）</li>
+        <li>軽量モデルの学習・ONNX 変換・tract ゲート（PBI-23）</li>
+        <li>本評価・アブレーション・人手評価（PBI-24）</li>
+        <li>独立 Rust クレート <code>doc-restoration</code> の公開（PBI-25、主成果）</li>
+        <li><code>pdfukei</code> 0.10.0 以降での統合（PBI-26）</li>
+      </ol>
+      <p class="note">各項目の状況は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/README.md">PBI 台帳</a> と <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md">研究開発計画</a> を参照してください。</p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>doc-restoration-rs · MIT OR Apache-2.0 · <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a> · 構成の参考: <a href="https://github.com/armaniacs/orono-tiny-rs">orono-tiny</a></p>
+    </div>
+  </footer>
+</body>
+</html>

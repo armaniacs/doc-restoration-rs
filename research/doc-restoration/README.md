@@ -51,9 +51,12 @@ python -m docres evaluate /path/to/dataset --out /path/to/report --split val \
 - OCR は外部コマンドです。`<command> <image>` として呼び出し、標準出力の `{"lines":[{"text":"..."}]}` を読みます。エンジン、モデル、版は必須で、レポートに記録します。`--ocr stub-reference` は正解テキストを返すテスト専用の代用で、報告する数値には使いません。
 - `tools/pdfukei_ocr.py` は、インストール済みの `pdfukei` を公開 CLI（`--ocr --dry-run --format json`）で呼ぶアダプタです。画像を単ページ PDF に包んで渡し、行テキストを出力順に返します。`--ocr-command "python /path/to/tools/pdfukei_ocr.py"` と `--ocr-engine`、`--ocr-model`、`--ocr-version "pdfukei <版>"` を指定します。バイナリは `DOCRES_PDFUKEI`、エンジンは `DOCRES_OCR_ENGINE` で切り替えます。
 - 手法は組み込みの `identity`（劣化画像そのまま）と `unsharp`、または `--method-dir NAME=DIR`（`<page_id>.png` を並べた外部出力、`pdfukei --enhance-text` や学習モデルの出力）です。外部出力は劣化画像と同じ寸法である必要があります。
-- `tools/pdfukei_enhance.py` は、劣化画像を単ページ PDF に包み、`pdfukei --enhance-text` で処理して同じ寸法の PNG に戻します（`pdftoppm` が必要）。出力ディレクトリはそのまま `--method-dir` に渡せます。
-- `--dump-ocr DIR` を付けると、手法ごとの OCR 生テキストを `DIR/<手法>/<page_id>.txt` に保存します。`tools/regression_lines.py <dataset> DIR --candidate NAME` は、基準手法（既定は `identity`）と候補の行単位の修正・回帰を数えます。
-- test split は封印されており、`--unseal-test` を付けない限り評価できません。
+- `tools/pdfukei_enhance.py` は、劣化画像を単ページ PDF に包み、`pdfukei --enhance-text` で処理して同じ寸法の PNG に戻します（`pdftoppm` が必要）。出力ディレクトリはそのまま `--method-dir` に渡せます。`--split test` は `--unseal-test` を付けたときだけ実行できます。
+- `--dump-ocr DIR` を付けると、手法ごとの OCR 生テキストを `DIR/<手法>/<page_id>.txt` に保存します。`tools/regression_lines.py <dataset> DIR --candidate NAME` は、基準手法（既定は `identity`）と候補の行単位の修正・回帰を数えます。`tools/char_transitions.py <dataset> DIR --candidate NAME` は、正解文字ごとの ok / sub / del 状態遷移（悪化・回復）を集計します。
+- `tools/glyph_fidelity.py <dataset> --fonts-dir DIR --json OUT.json [NAME=DIR ...]` は OCR 非依存の字形忠実度をテンプレート照合で測ります。回転ページは `clean` 以外の手法を劣化向きとみなして戻してから照合し、ファミリ別の反転率を JSON に出力します。`--split test` は `--unseal-test` が必要です。
+- `tools/gate_summary.py <dataset> --report OCR=REPORT --dump OCR=DIR --glyph OCR=JSON` は、同一ページの評価レポート・OCR ダンプ・字形忠実度 JSON から、事前定義のハルシネーションゲートと補助ゲート H1 から H3、状態遷移をファミリ別・OCR 別に判定します。候補と PBI-15 ベースラインは `--candidate`、`--pbi15` で指定します。
+- `tools/audit_repro.py <manifest.json> --root DIR` は再現マニフェスト（`docres.repro-manifest/1`）と成果物を監査します。データセット manifest、モデルの設定・checkpoint・ONNX・監査 JSON、評価レポート、字形忠実度、依存ファイルの SHA-256 と schema、OCR/手法/劣化ファミリの整合、ライセンス台帳を検査し、正常なら 0、問題があれば 1、入力エラーなら 2 で終了します。マニフェストは `manifests/` に置きます。
+- test split は封印されており、`--unseal-test` を付けない限り評価・復元・enhance・字形照合できません。
 - `cpu_ms` は組み込み手法の処理時間（プロセス CPU 時間）です。`peak_rss_kb` はハーネスプロセス全体のピーク RSS で、手法ごとの値ではありません。
 
 ## 評価指標

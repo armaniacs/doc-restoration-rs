@@ -11,7 +11,8 @@ from docres import generate
 
 from .test_generate import make_spec, needs_font
 
-HAS_TORCH = importlib.util.find_spec("torch") is not None and importlib.util.find_spec("onnx") is not None
+HAS_TORCH = all(
+    importlib.util.find_spec(name) is not None for name in ("torch", "onnx", "onnxscript"))
 needs_torch = unittest.skipUnless(HAS_TORCH, "training extras (torch, onnx) are not installed")
 HARNESS = os.environ.get("DOCRES_TRACT_HARNESS")
 needs_harness = unittest.skipUnless(HARNESS and Path(HARNESS).is_file(), "set DOCRES_TRACT_HARNESS to the built harness")

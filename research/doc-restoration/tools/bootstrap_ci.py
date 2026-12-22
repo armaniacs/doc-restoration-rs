@@ -27,14 +27,22 @@ def macro(by_family, ids_by_family):
     return out
 
 
-def load(report_path):
-    report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+def load(*report_paths):
+    """Merge methods from several reports over the same pages; the first report wins on a name clash."""
     methods = {}
-    for m in report["methods"]:
-        fam = {}
-        for p in m["pages"]:
-            fam.setdefault(p["family"], {})[p["page_id"]] = p
-        methods[m["name"]] = fam
+    for report_path in report_paths:
+        report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+        for m in report["methods"]:
+            if m["name"] in methods:
+                continue
+            fam = {}
+            for p in m["pages"]:
+                fam.setdefault(p["family"], {})[p["page_id"]] = p
+            methods[m["name"]] = fam
+    base = next(iter(methods.values()))
+    for name, fam in methods.items():
+        if {f: set(v) for f, v in fam.items()} != {f: set(v) for f, v in base.items()}:
+            raise ValueError(f"method {name!r} covers different pages than the others; reports are not comparable")
     return methods
 
 
@@ -81,12 +89,12 @@ def render(point, samples, diffs, baseline, draws):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("report", type=Path)
-    p.add_argument("--baseline", default="identity")
+    p.add_argument("report", type=Path, nargs="+", help="one or more report.json over the same pages")
+    p.add_argument("--baseline", default="identity", help="method the paired differences are taken against")
     p.add_argument("--draws", type=int, default=2000)
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args(argv)
-    methods = load(args.report)
+    methods = load(*args.report)
     point, samples, diffs = bootstrap(methods, args.baseline, args.draws, args.seed)
     sys.stdout.write(render(point, samples, diffs, args.baseline, args.draws))
     return 0

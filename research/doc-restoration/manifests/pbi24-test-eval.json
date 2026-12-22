@@ -1,0 +1,267 @@
+{
+  "commands": {
+    "aggregate": "uv run --no-project --python 3.12 --with pillow --with numpy python -I $R/tools/bootstrap_ci.py $OUT/report-<ocr>/report.json --baseline identity ; uv run --no-project --python 3.12 --with pillow --with numpy python -I $R/tools/glyph_fidelity.py $DS --fonts-dir /tmp/docres-fonts --split test --unseal-test --json $OUT/glyph-fidelity.json w24aug=$OUT/restored/w24aug w24-seed1-base=$OUT/restored/w24-seed1-base w24-seed2-base=$OUT/restored/w24-seed2-base enhance-0.8=$OUT/enhance-0.8 ; uv run --no-project --python 3.12 --with pillow --with numpy python -I $R/tools/gate_summary.py $DS --candidate w24aug --pbi15 enhance-0.8 --split test --report orono=$OUT/report-orono/report.json --report ppocr=$OUT/report-ppocr/report.json --dump orono=$OUT/ocr-orono --dump ppocr=$OUT/ocr-ppocr --glyph orono=$OUT/glyph-fidelity.json --glyph ppocr=$OUT/glyph-fidelity.json --json $OUT/gates-w24aug.json",
+    "audit": "uv run --no-project --python 3.12 --with pillow --with numpy python -I $R/tools/audit_repro.py $R/manifests/pbi24-test-eval.json --root /tmp/docres-pbi24",
+    "enhance": "DOCRES_PDFUKEI=$(command -v pdfukei) uv run --no-project --python 3.12 --with pillow python $R/tools/pdfukei_enhance.py $DS $OUT/enhance-0.8 --split test --unseal-test --strength 0.8",
+    "evaluate": "uv run --no-project --python 3.12 --with pillow --with numpy python -I -c \"import sys; sys.path.insert(0,'$R'); from docres.cli import main; raise SystemExit(main(sys.argv[1:]))\" evaluate $DS --out $OUT/report-<ocr> --split test --unseal-test --method identity --method-dir enhance-0.8=$OUT/enhance-0.8 --method-dir oracle-clean=$OUT/oracle-clean --method-dir w24aug=$OUT/restored/w24aug --method-dir w24-seed1-base=$OUT/restored/w24-seed1-base --method-dir w24-seed2-base=$OUT/restored/w24-seed2-base --dump-ocr $OUT/ocr-<ocr> --ocr-command \"uv run --no-project --python 3.12 --with pillow python $R/tools/pdfukei_ocr.py\" --ocr-engine <engine> --ocr-model <model> --ocr-version \"pdfukei 0.9.9\"",
+    "export_restore": "/tmp/docres-train-venv/bin/python -I -c \"import sys; sys.path.insert(0,'$R'); from docres.export import main; raise SystemExit(main(sys.argv[1:]))\" --checkpoint <run>/ckpt_best.pt --out $OUT/models/<name>/model.onnx --tile 256 ; docres restore $DS --onnx $OUT/models/<name>/model.onnx --harness /tmp/docres-target/release/docres-tract-harness --out $OUT/restored/<name> --split test --unseal-test",
+    "generate": "uv run --no-project --python 3.12 --with pillow --with numpy python -I -c \"import sys; sys.path.insert(0,'$R'); from docres.cli import main; raise SystemExit(main(sys.argv[1:]))\" generate --out $DS --fonts-dir /tmp/docres-fonts --seed 2 --train 2 --val 160 --test 160 --size 620 877"
+  },
+  "dataset": {
+    "counts": {
+      "test": 160,
+      "train": 2,
+      "val": 160
+    },
+    "dpi": 150,
+    "font": {
+      "id": "biz-udpgothic-regular",
+      "license": "OFL-1.1",
+      "license_file_sha256": "e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc",
+      "sha256": "258d7156c165f2ff774b6efee637c22c3b950de0d8a10e501137061bc8085d01"
+    },
+    "generator_version": "0.1.0",
+    "license": {
+      "generated_data": "Apache-2.0",
+      "generator_code": "MIT OR Apache-2.0"
+    },
+    "manifest_sha256": "022467b443d1626cda4d3b7b6a133815c0b6a55fa944b99293f6b776fac111aa",
+    "path": "dataset",
+    "seed": 2,
+    "size_px": [
+      620,
+      877
+    ]
+  },
+  "dependencies": {
+    "licenses": [
+      {
+        "license": "MIT-CMU",
+        "name": "Pillow",
+        "version": "11.3.0"
+      },
+      {
+        "license": "BSD-3-Clause",
+        "name": "numpy",
+        "version": "2.3.1"
+      },
+      {
+        "license": "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib",
+        "name": "torch",
+        "version": "2.15.0"
+      },
+      {
+        "license": "Apache-2.0",
+        "name": "onnx",
+        "version": "1.23.2"
+      },
+      {
+        "license": "MIT",
+        "name": "onnxscript",
+        "version": "0.7.2"
+      },
+      {
+        "license": "MIT OR Apache-2.0",
+        "name": "tract-onnx",
+        "version": "0.23.11"
+      },
+      {
+        "license": "MIT OR Apache-2.0",
+        "name": "serde_json",
+        "version": "1.0.157"
+      },
+      {
+        "license": "MIT OR Apache-2.0",
+        "name": "anyhow",
+        "version": "1.0.105"
+      },
+      {
+        "license": "MIT OR Apache-2.0",
+        "name": "docres-tract-harness",
+        "version": "0.1.0"
+      }
+    ],
+    "requirements": {
+      "path": "requirements.txt",
+      "sha256": "047a060de7707286229c22ffb12c5062b29e3607c2fc5263c82f026fa022adde"
+    },
+    "requirements_train": {
+      "path": "requirements-train.txt",
+      "sha256": "855a463c34e6e527f489557d581be582d2056a65d943ef4225a0df1db3f7856b"
+    },
+    "tract_harness_cargo_lock": {
+      "path": "tract-harness/Cargo.lock",
+      "sha256": "f2de02c4bf49d27e0848f05ceed46c6bec802146670cc15406ba07fc71de07c7"
+    }
+  },
+  "environment": {
+    "freetype": "2.13.3",
+    "numpy": "2.3.1",
+    "onnx": "1.23.2",
+    "pdfukei": "0.9.9",
+    "pillow": "11.3.0",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "python": "3.12.11",
+    "torch": "2.15.0",
+    "tract_onnx": "0.23.11"
+  },
+  "evaluation": {
+    "candidate": "w24aug",
+    "cer_definition": {
+      "aggregation": "micro",
+      "denominator": "reference_length",
+      "strip_whitespace": true,
+      "unicode_normalization": "NFKC"
+    },
+    "families": [
+      "jpeg-rotate",
+      "second-order-full"
+    ],
+    "methods": [
+      "enhance-0.8",
+      "identity",
+      "oracle-clean",
+      "w24-seed1-base",
+      "w24-seed2-base",
+      "w24aug"
+    ],
+    "ocr": [
+      "orono",
+      "ppocr"
+    ],
+    "pbi15": "enhance-0.8",
+    "split": "test"
+  },
+  "glyph_fidelity": {
+    "methods": [
+      "w24aug",
+      "w24-seed1-base",
+      "w24-seed2-base",
+      "enhance-0.8"
+    ],
+    "path": "glyph-fidelity.json",
+    "sha256": "4cc47404dd0a21edc7206668f5c232046001a362502bd2f3e08de64d25b940dc"
+  },
+  "licenses": {
+    "font": {
+      "id": "biz-udpgothic-regular",
+      "license": "OFL-1.1"
+    },
+    "generated_data": "Apache-2.0",
+    "model": "MIT OR Apache-2.0",
+    "repository_code": "MIT OR Apache-2.0"
+  },
+  "models": {
+    "w24-seed1-base": {
+      "audit": {
+        "path": "models/w24-seed1-base/model.audit.json",
+        "sha256": "e315d3ed58f03d1b2012e86699237544b599efb8506f4e731591b7190cb13667"
+      },
+      "checkpoint": {
+        "path": "checkpoints/w24-seed1-base.pt",
+        "sha256": "0942e294164451c2ad24111d3bd6405a9a9139223324e6d043b6abc0801dd197"
+      },
+      "config": {
+        "path": "configs/w24-seed1-base.json",
+        "sha256": "e9792dc12ed302b9cecd446118ad04c85b49a45135519226daaba73d0a019c80"
+      },
+      "license": "MIT OR Apache-2.0",
+      "onnx": {
+        "path": "models/w24-seed1-base/model.onnx",
+        "sha256": "790049cd3f37a6bf060590b81d4a9303fdf85bd560b8254830ceae39a1fe0dfb"
+      },
+      "operators": [
+        "Add",
+        "Clip",
+        "Conv",
+        "DepthToSpace",
+        "Relu"
+      ],
+      "opset": 17,
+      "parameters": 178443
+    },
+    "w24-seed2-base": {
+      "audit": {
+        "path": "models/w24-seed2-base/model.audit.json",
+        "sha256": "af8ccbd66e6152ac3aacff512589696274daebd14fa8c5014a0f750a736a1abd"
+      },
+      "checkpoint": {
+        "path": "checkpoints/w24-seed2-base.pt",
+        "sha256": "10d213e97196a742097fcfe6bdac8da61364107055cc24b919d011ec7d2ab3d5"
+      },
+      "config": {
+        "path": "configs/w24-seed2-base.json",
+        "sha256": "2872af4b453de0d696900487f28ec00e1f5cbca0999f538ac35330b95ea4db19"
+      },
+      "license": "MIT OR Apache-2.0",
+      "onnx": {
+        "path": "models/w24-seed2-base/model.onnx",
+        "sha256": "74ddbb4d91dc1c919ef84df98792d64556af6fb6b275bf0aae0420e5525f5f04"
+      },
+      "operators": [
+        "Add",
+        "Clip",
+        "Conv",
+        "DepthToSpace",
+        "Relu"
+      ],
+      "opset": 17,
+      "parameters": 178443
+    },
+    "w24aug": {
+      "audit": {
+        "path": "models/w24aug/model.audit.json",
+        "sha256": "f20739014df317e3236759ef0f0e6e61978eb4751b3ecf138a92eb533332e795"
+      },
+      "checkpoint": {
+        "path": "checkpoints/w24aug.pt",
+        "sha256": "5a37e33362dac4174025c96f35673235a64e9c3d24df9ea1823804b5d1dfaf4e"
+      },
+      "config": {
+        "path": "configs/cap-w24-aug.json",
+        "sha256": "d1c5769ac1822a1bf963655d12446fa7de11eb33c3ca9629b3c2055173f470b2"
+      },
+      "license": "MIT OR Apache-2.0",
+      "onnx": {
+        "path": "models/w24aug/model.onnx",
+        "sha256": "8a7bd78f4844c6350df854f891511190c322a66842148e4482e33975c79f67b3"
+      },
+      "operators": [
+        "Add",
+        "Clip",
+        "Conv",
+        "DepthToSpace",
+        "Relu"
+      ],
+      "opset": 17,
+      "parameters": 178443
+    }
+  },
+  "results": {
+    "orono": {
+      "dump_dir": "ocr-orono",
+      "ocr": {
+        "engine": "pdfukei-orono-tiny",
+        "model": "tiny",
+        "version": "pdfukei 0.9.9"
+      },
+      "report": {
+        "path": "report-orono/report.json",
+        "sha256": "f4420e1c59978502e9670870dfc0a833085b5ad4f099ef6e0f02e93c653141bf"
+      }
+    },
+    "ppocr": {
+      "dump_dir": "ocr-ppocr",
+      "ocr": {
+        "engine": "pdfukei-pp-ocrv6",
+        "model": "medium",
+        "version": "pdfukei 0.9.9"
+      },
+      "report": {
+        "path": "report-ppocr/report.json",
+        "sha256": "379b314c5a1b10d0bf11cc3c942d24c40a528f1f42045240ebb55f43b5479274"
+      }
+    }
+  },
+  "schema": "docres.repro-manifest/1"
+}
