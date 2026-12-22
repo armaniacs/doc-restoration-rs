@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-core-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: astral-sh/setup-uv@v6
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (default pure-Rust members)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (default pure-Rust members)
+        run: cargo test
+      - name: Doctests
+        run: cargo test --doc
+      - name: Check library feature combinations
+        run: |
+          cargo check -p doc-restoration --no-default-features
+          cargo check -p doc-restoration --features download
+      - name: Python research tests and CP932 docs check
+        run: make ci
+
+  check-workspace-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy (workspace including GUI)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (workspace including GUI)
+        run: cargo test --workspace
+      - name: Check zero-build frontend and shell scripts
+        run: |
+          node --check gui/dist/app.js
+          bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+
+  check-workspace-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy (workspace including GUI)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (workspace including GUI)
+        run: cargo test --workspace

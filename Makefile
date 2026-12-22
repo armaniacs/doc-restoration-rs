@@ -2,11 +2,36 @@ PYTHON_VERSION ?= 3.12
 RESEARCH_DIR := $(CURDIR)/research/doc-restoration
 UV_RUN := uv run --no-project --python $(PYTHON_VERSION) --with pillow --with numpy
 
-.PHONY: ci test test-full test-train docs-charset
+.PHONY: ci test test-full test-train docs-charset icon build-rust app run-gui check-rust test-rust e2e-gui
 
 # No Cargo workspace exists yet, so ci covers the research tools and the docs.
 # Tests that need the font file or the training extras are skipped; they never trigger a download.
 ci: test docs-charset
+
+icon:
+	python3 $(CURDIR)/scripts/generate-icon.py
+
+build-rust:
+	cargo build
+
+app:
+	./scripts/build-macos-app.sh
+
+run-gui:
+	cargo run -p doc-restoration-gui
+
+check-rust:
+	cargo fmt --all -- --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	node --check gui/dist/app.js
+	bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+
+test-rust:
+	cargo test --workspace
+	cargo test --doc
+
+e2e-gui:
+	./scripts/e2e-gui.sh
 
 test:
 	$(UV_RUN) python -W error -I -m unittest discover -s $(RESEARCH_DIR)/tests -t $(RESEARCH_DIR)

@@ -1,5 +1,6 @@
 # Rust build artifacts
 /target/
+/dist/
 /research/**/Cargo.lock
 
 # Local model weights and caches (never commit binary weights)

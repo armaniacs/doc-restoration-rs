@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/doc-restoration",
     "crates/doc-restoration-cli",
+    "gui/src-tauri",
 ]
 default-members = [
     "crates/doc-restoration",
