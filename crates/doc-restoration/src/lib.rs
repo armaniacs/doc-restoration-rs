@@ -1,6 +1,7 @@
 mod classical;
 pub mod error;
 mod mask;
+mod tiling;
 pub mod types;
 
 pub use error::RestorationError;
