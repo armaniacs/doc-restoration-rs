@@ -46,7 +46,7 @@ class DegradationTest(unittest.TestCase):
     def test_neutral_params_keep_image(self):
         img = Image.fromarray(np.random.default_rng(0).integers(0, 255, (32, 32, 3), dtype=np.uint8))
         out = degrade.apply_degradation(img, dict(degrade.NEUTRAL), 0)
-        self.assertEqual(list(out.getdata()), list(img.getdata()))
+        self.assertEqual((out.mode, out.size, out.tobytes()), (img.mode, img.size, img.tobytes()))
 
     def test_same_seed_same_pixels_different_seed_differs(self):
         img = Image.new("RGB", (64, 64), (200, 200, 200))
