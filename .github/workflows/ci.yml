@@ -26,10 +26,23 @@ jobs:
         run: cargo test
       - name: Doctests
         run: cargo test --doc
-      - name: Check library feature combinations
+      - name: Check library feature combinations and examples
         run: |
           cargo check -p doc-restoration --no-default-features
+          cargo test -p doc-restoration --no-default-features
           cargo check -p doc-restoration --features download
+          cargo check -p doc-restoration --examples
+          cargo run -p doc-restoration --example pdfukei_adapter -- --demo-classical
+      - name: Audit and build crate package
+        run: |
+          cargo package -p doc-restoration --list --locked > /tmp/pkg-list.txt
+          cat /tmp/pkg-list.txt
+          ! grep -E '\.(onnx|pt|pth|safetensors)$|eval-local/|private/|research/' /tmp/pkg-list.txt
+          grep -qx 'LICENSE-MIT' /tmp/pkg-list.txt
+          grep -qx 'LICENSE-APACHE' /tmp/pkg-list.txt
+          grep -qx 'NOTICE' /tmp/pkg-list.txt
+          grep -qx 'manifest.json' /tmp/pkg-list.txt
+          cargo package -p doc-restoration --locked
       - name: Python research tests and CP932 docs check
         run: make ci
 

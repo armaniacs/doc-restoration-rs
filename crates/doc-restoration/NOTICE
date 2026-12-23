@@ -1,0 +1,58 @@
+doc-restoration-rs
+Copyright (c) 2026 armaniacs
+
+This project is dual-licensed under the MIT License (LICENSE-MIT) or the
+Apache License, Version 2.0 (LICENSE-APACHE), at your option.
+
+This repository is an independent research and Rust library project for
+rights-clean Japanese document restoration. It does NOT bundle model weights,
+training datasets, fonts, or private scan images in the crate or repository.
+Model assets are distributed separately with an explicit license and SHA-256
+manifest.
+
+== Research Notes and References ==
+
+- Japanese text super-resolution and Rust implementation survey note:
+  docs/research/日本語文字超解像とRust実装調査.md
+  (Research reference imported from the owner's supplied notes; cited external
+  works and projects remain subject to their respective licenses and terms.)
+- Related project conventions: armaniacs/orono-tiny-rs
+  https://github.com/armaniacs/orono-tiny-rs (MIT OR Apache-2.0)
+  Note: repository layout and publication/integration conventions reference
+  orono-tiny-rs, without importing its code or model weights.
+
+== Third-Party Attributions ==
+
+The following fonts are NOT bundled in this repository or published crate;
+research scripts fetch them explicitly via `docres fetch-fonts` from a pinned
+google/fonts commit (`6ce172f74aa355ea43eb964fa4a91570a4d3064d`) and verify
+SHA-256 digests before synthetic dataset generation:
+
+- BIZ UDPGothic Regular (`BIZUDPGothic-Regular.ttf`)
+  License: SIL Open Font License 1.1 (OFL-1.1)
+  SHA-256: 258d7156c165f2ff774b6efee637c22c3b950de0d8a10e501137061bc8085d01
+  Source: https://github.com/google/fonts/tree/6ce172f74aa355ea43eb964fa4a91570a4d3064d/ofl/bizudpgothic
+
+- BIZ UDPMincho Regular (`BIZUDPMincho-Regular.ttf`)
+  License: SIL Open Font License 1.1 (OFL-1.1)
+  SHA-256: dbcea04578ac1e9d3484525e870ce491bd04361768f4d2ba4b827d96e20f891d
+  Source: https://github.com/google/fonts/tree/6ce172f74aa355ea43eb964fa4a91570a4d3064d/ofl/bizudpmincho
+
+== Separate Official Model Assets (Not Bundled) ==
+
+The following ONNX models are NOT bundled in this repository or published crate
+tarball. They are distributed separately via pinned GitHub Release URLs with
+SHA-256 verification metadata in `crates/doc-restoration/manifest.json`:
+
+- License: MIT OR Apache-2.0
+- Training provenance: trained from scratch solely on rights-clean synthetic
+  pages generated from pinned SIL OFL-1.1 fonts listed above (dataset
+  manifest SHA-256:
+  44e596824038a5efcedea6b3c4272c8ae8b9fb213a5491ecb76ad616225ab5a9).
+- Assets (release tag v0.1.0):
+  - doc-restoration-1x-auxmask-v0.1.0.onnx
+    SHA-256: dad50eb51f14df1abb795850140b6a7fddeffc5e716d44366444c398fc56995e
+  - doc-restoration-2x-textfirst-t128-v0.1.0.onnx
+    SHA-256: 65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3
+  - doc-restoration-2x-textfirst-t256-v0.1.0.onnx
+    SHA-256: 8fb59ef0aea9ee87bfa1d8ffea1b00acfd18a04bc9e943ef6b512d810aede45d

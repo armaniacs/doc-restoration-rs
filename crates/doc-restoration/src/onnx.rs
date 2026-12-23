@@ -3,7 +3,6 @@ use std::fs;
 #[cfg(any(feature = "tract", test))]
 use std::path::Path;
 
-#[cfg(any(feature = "tract", test))]
 use sha2::{Digest, Sha256};
 
 #[cfg(any(feature = "tract", test))]
@@ -12,7 +11,6 @@ use crate::error::RestorationError;
 use crate::types::{ModelSource, ModelSpec};
 
 /// Computes the lowercase hex SHA-256 digest of `bytes`.
-#[cfg(any(feature = "tract", test))]
 pub(crate) fn compute_sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);

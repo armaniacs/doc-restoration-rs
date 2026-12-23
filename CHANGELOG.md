@@ -8,7 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Initial research development plan, PBI ledger (PBI-21〜25 and optional PBI-27), and research survey note import.
-- Repository scaffold (`README.md`, `AGENTS.md`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `CONTRIBUTING.md`, `SECURITY.md`, `.gitignore`) referencing the `orono-tiny-rs` conventions.
+- Pure-Rust core crate `doc-restoration` (`0.1.0`, `MIT OR Apache-2.0`, default `tract` feature with `tract-onnx = "=0.23.11"`): 1x/2x restoration abstraction, print-like classical presets (`mild`, `standard`, `crisp`) with isolated margin despeckle, text-prioritized soft mask with monochrome halftone guard (`estimate_halftone_guard`), ONNX monochrome tint clamp (`clamp_invented_chroma`), tiled `tract-onnx` inference with plan cache, and `Send + Sync` batch API (PBI-34, PBI-37c).
+- Official metadata-only model manifest API (`ModelManifest`, `ModelEntry`, `MANIFEST_SCHEMA_VERSION`, `OFFICIAL_MANIFEST_JSON`, embedded `crates/doc-restoration/manifest.json`) with schema/uniqueness/path-traversal/HTTPS/semver/size/SHA-256 validation and offline local-store resolution (PBI-25).
+- Standalone `crates/doc-restoration/examples/pdfukei_adapter.rs`, A4 150 DPI benchmark harness `crates/doc-restoration/examples/bench_a4.rs`, opt-in real-model E2E test (`DOCRES_TEST_MODEL_DIR`), crate-bundled `LICENSE-MIT` / `LICENSE-APACHE` / `NOTICE`, and CI package-contents auditing (PBI-25).
+- Publication and integration docs: `docs/pdfukei-integration.md`, `docs/release-checklist.md`, and `docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`.
+- Pure-Rust PDF/JPEG/PNG pipeline and CLI `doc-restoration-cli` (`inspect`, `restore`, `compare`, physical MediaBox preservation on 2x PDF reconstruction) (PBI-35).
+- Tauri v2 desktop visual-evaluation GUI `doc-restoration-gui` with zero-build Vanilla HTML/CSS/ES Modules frontend, multi-file tabs, A/B split/side-by-side/mask/diff-highlight modes, physical synchronized zoom, export, 3-OS CI, and automated macOS WKWebView smoke check (PBI-36).
+- Round 2 synthetic research pipeline extensions (`research/doc-restoration/`): OFL-1.1 Mincho + Gothic fonts, `faded-scan` degradation, exact 2x2 area-averaged 2x LR/HR pairs, text-weighted/edge/stroke/enclosed-hole counter/chroma losses, residual-split auxiliary mask head (`aux_residual_split`), synthetic monochrome halftone augmentation, and multi-font H3 glyph fidelity checks (PBI-37, PBI-37b, PBI-37c).
+- Round 1 research benchmark, evaluation harness, prototype, literature/license survey, second-order degradation, and stroke-loss ablation assets (PBI-21 through PBI-24, PBI-28 through PBI-30).
 
-No implementation code or model assets have been added yet.
+### Notes
+- Model weights (`.onnx`, `.pt`, `.pth`, `.safetensors`), datasets, and private scan images are never bundled in Git or the crates.io tarball. Official v0.1.0 ONNX models are prepared for separate GitHub Release distribution with SHA-256 verification.
+- First crates.io publish and GitHub Release upload are reserved for manual owner approval (see `docs/release-checklist.md`).

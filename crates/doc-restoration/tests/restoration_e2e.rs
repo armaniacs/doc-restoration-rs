@@ -347,7 +347,10 @@ fn bdd_errors_on_pixel_limit_and_missing_model_and_supports_send_sync_batch() {
             },
         )
         .unwrap_err();
+    #[cfg(feature = "tract")]
     assert!(matches!(err2, RestorationError::ModelLoadError(_)));
+    #[cfg(not(feature = "tract"))]
+    assert!(matches!(err2, RestorationError::UnsupportedFeature(_)));
 
     let done = AtomicUsize::new(0);
     let pages = vec![page.clone(), page.clone(), page];
@@ -448,4 +451,48 @@ fn bdd_classical_despeckle_removes_margin_specks_and_preserves_punctuation() {
         raw_out.get_pixel(12, 12)[0] < 90,
         "speck must remain when despeckle_max_area == 0"
     );
+}
+
+#[cfg(feature = "tract")]
+#[test]
+fn bdd_opt_in_official_manifest_real_models_e2e() {
+    let Ok(model_dir) = std::env::var("DOCRES_TEST_MODEL_DIR") else {
+        eprintln!("skipping opt-in real-model E2E test (set DOCRES_TEST_MODEL_DIR to enable)");
+        return;
+    };
+
+    let manifest = doc_restoration::ModelManifest::official().expect("official manifest");
+    let restorer = Restorer::new(RestorerConfig::default()).expect("restorer");
+    let page = synthetic_page();
+
+    for entry in &manifest.models {
+        let spec = entry
+            .to_model_spec_in_dir(&model_dir)
+            .unwrap_or_else(|e| panic!("failed to resolve {}: {e}", entry.id));
+        restorer
+            .warmup(&spec)
+            .unwrap_or_else(|e| panic!("failed to warmup {}: {e}", entry.id));
+        let res = restorer
+            .restore_image(
+                &page,
+                &RestoreRequest {
+                    scale: entry.scale,
+                    method: RestorationMethod::OnnxModel(spec),
+                    region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+                },
+            )
+            .unwrap_or_else(|e| panic!("failed to restore with {}: {e}", entry.id));
+        let f = entry.scale.factor() as u32;
+        assert_eq!(
+            (res.image.width(), res.image.height()),
+            (128 * f, 64 * f),
+            "unexpected output size for {}",
+            entry.id
+        );
+        assert!(
+            !res.fallback_triggered,
+            "unexpected fallback for {}",
+            entry.id
+        );
+    }
 }

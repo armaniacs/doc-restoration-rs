@@ -2,7 +2,7 @@
 
 スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
-> 現在のステータス: **原点回帰の設計確定・PBI-34〜37 起票済み（Rust 実装・CLI・GUI 未着手）**。ラウンド 1（PBI-21〜24、28〜30）では合成データ基盤・評価ハーネス・軽量 1x 試作・OCR 基準の本評価まで完了しました（候補 `w24aug` は OCR 基準ゲート未達で不採用）。ラウンド 2 では主目的を人間目視の印刷物品質へ戻し、CLI・GUI の器を先に立ち上げます。
+> 現在のステータス: **v0.1.0 公開準備完了（PBI-34～37 完了、PBI-25 公開準備完了・オーナー publish 承認待ち）**。純 Rust ライブラリ `doc-restoration`、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。初回 crates.io publish と GitHub Release モデル公開は [docs/release-checklist.md](docs/release-checklist.md) の手動手順でオーナーが実施します。
 
 ## 目的と方針
 
@@ -13,9 +13,9 @@
 - **独立 Rust ライブラリと `pdfukei` 連携**: コア推論ライブラリ `crates/doc-restoration` は `pdfukei` や PDF/CLI/GUI に依存しない純 Rust クレート（`MIT OR Apache-2.0`、モデル重みは tarball 外・固定 URL/SHA-256）として公開します。`pdfukei` 側の製品統合（PBI-26）は [pdfukei リポジトリの PBI-26](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡し、**`pdfukei` 0.10.0 以降での利用を予定**します（0.9.9 には含めない）
 - **論文・学会発表は任意**: 学会発表・論文・技術記事は主目的としません。利用可能な実装・評価基盤・ドキュメントを優先し、価値ある成果が得られた場合のみ任意で行います（PBI-27・ON HOLD）
 
-## 構成（3 メンバ Cargo Workspace・予定）
+## 構成（3 メンバ Cargo Workspace）
 
-- `crates/doc-restoration`: 公開純 Rust ライブラリ（1x/2x 抽象、印刷物調古典処理、文字優先マスク＆フェザー合成、`tract-onnx 0.23` 推論。`pdfukei`/PDF/CLI/GUI 非依存）
+- `crates/doc-restoration`: 公開純 Rust ライブラリ（1x/2x 抽象、印刷物調古典処理、文字優先マスク・網掛け保護・フェザー合成、無彩色色転びクランプ、`ModelManifest` SHA-256 検証、`tract-onnx 0.23` 推論。`pdfukei`/PDF/CLI/GUI 非依存）
 - `crates/doc-restoration-cli`: 共有アプリ層（純 Rust PDF/JPEG/PNG 入出力・オプション検証・進捗通知）＋ CLI バイナリ（`restore` / `compare` / `inspect`）
 - `gui/src-tauri` + `gui/dist/`: Tauri v2 デスクトップ GUI（ゼロビルド Vanilla HTML/CSS/ES Modules、Node/npm 不使用）
 - `research/doc-restoration/`: Python 研究コード・合成データ生成・学習・自動安全ガード評価（隔離維持）
@@ -23,12 +23,80 @@
 ## ドキュメント
 
 - [人間目視主軸・文字優先・CLI/GUI 同梱 設計書（2026-12-23・現行正本）](docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)
+- [`pdfukei` 連携ガイド（exact pin / モデルストア分離）](docs/pdfukei-integration.md)
+- [v0.1.0 評価・ベンチマーク記録（`--unseal-test` / A4 150 DPI）](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md)
+- [v0.1.0 リリースチェックリスト（オーナー手動手順）](docs/release-checklist.md)
 - [紹介サイト（GitHub Pages）](https://armaniacs.github.io/doc-restoration-rs/)（`site/` を `.github/workflows/pages.yml` で公開）
 - [PBI 台帳](pbi/README.md) / [研究ラウンド台帳](pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
 - [研究開発計画（2026-12-20・ラウンド 1 記録）](docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
+- [PBI-37 結果メモ（1x/2x 文字優先モデル・PBI-37b/c・目視 go）](pbi/2026-12-23-37-backlog-print-like-1x-2x-text-first-model-results.md)
 - [PBI-24 結果メモ（ラウンド 1 本評価）](pbi/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md)
 - [調査メモ: 日本語文字超解像とRust実装調査](docs/research/日本語文字超解像とRust実装調査.md)（受領済みコメント。今後の調査の参考）
 - [外部文献・ライセンス調査レポート（PBI-28）](docs/research/2026-12-20-external-literature-license-survey.md)
+
+## Rust ライブラリ（`doc-restoration`）
+
+### Cargo features
+
+- `default = ["tract"]`: 純 Rust `tract-onnx = "=0.23.11"` によるタイル推論を有効化（`ort` / `onnxruntime` / OpenCV 非依存）
+- `default-features = false`: 印刷物調古典復元・文字優先マスク・`ModelManifest` 検証のみ（ONNX 推論無効）
+- `download`: 将来のオプトイン取得用プレースホルダ（現在 no-op。既定経路でネットワーク通信なし）
+
+### ライブラリ API 例
+
+```toml
+[dependencies]
+doc-restoration = "=0.1.0"
+```
+
+```rust
+use doc_restoration::{
+    ClassicalConfig, ModelManifest, RegionPolicy, RestorationMethod, RestoreRequest,
+    Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
+};
+use image::DynamicImage;
+
+fn restore_example(img: &DynamicImage, model_dir: &std::path::Path) -> Result<DynamicImage, doc_restoration::RestorationError> {
+    let restorer = Restorer::new(RestorerConfig::default())?;
+
+    // 1. 古典復元（モデル不要・オフライン）
+    let _classical = restorer.restore_image(img, &RestoreRequest {
+        scale: ScaleMode::X2,
+        method: RestorationMethod::Classical(ClassicalConfig::default()),
+        region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+    })?;
+
+    // 2. 公式モデル（ローカルディレクトリ + SHA-256 検証・通信なし）
+    let manifest = ModelManifest::official()?;
+    let entry = manifest.get("text-first-2x-t128-v0.1.0").expect("official entry");
+    let spec = entry.to_model_spec_in_dir(model_dir)?;
+    restorer.warmup(&spec)?;
+    let out = restorer.restore_image(img, &RestoreRequest {
+        scale: spec.scale,
+        method: RestorationMethod::OnnxModel(spec),
+        region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+    })?;
+    Ok(out.image)
+}
+```
+
+### 公式 v0.1.0 モデル資産（クレート tarball 外・別配布）
+
+学習済み ONNX モデルは Git や crates.io tarball に含まれません。`crates/doc-restoration/manifest.json` に固定 URL・サイズ・SHA-256 を記録し、GitHub Release `v0.1.0` から別配布します（ライセンス: `MIT OR Apache-2.0`）。
+
+| model id | ファイル名 | 倍率 | tile | サイズ (B) | 推奨領域 | A4 150 DPI 中央値 (M1) | max RSS |
+| --- | --- | --- | ---: | ---: | --- | ---: | ---: |
+| `text-first-1x-aux-v0.1.0` | `doc-restoration-1x-auxmask-v0.1.0.onnx` | `X1` | 256 | 725,538 | `full-page` | 2833.88 ms (`fp`) / 2988.54 ms (`tf`) | 246 MB |
+| `text-first-2x-t128-v0.1.0` | `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` | `X2` | 128 | 567,351 | `text-first` | 919.17 ms (`fp`) / 972.49 ms (`tf`) | 182 MB |
+| `text-first-2x-t256-v0.1.0` | `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` | `X2` | 256 | 567,379 | `text-first` | 1025.83 ms (`tf`) | 262 MB |
+
+詳細・再現コマンド・`--unseal-test` 評価・制限は [docs/eval/2026-12-24-v0.1.0-eval-and-bench.md](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) を参照してください。
+
+### 既知の制限
+
+- 合成学習データは SIL OFL-1.1 の明朝・ゴシック 2 書体中心です。手書き・装飾書体・極端な二重劣化では狙いどおりに復元できない場合があります。
+- 極端な二重劣化（`second-order-full` 相当）では `。` の中抜き潰れ（`。->、`）などの字形変化リスクが残るため、重要文書は目視確認を前提としてください。
+- 単頁タイル推論は現在呼び出しスレッド上で逐次実行されます（`RestorerConfig::threads` は `restore_batch` の頁間並列度を制御）。
 
 ## ロードマップ
 
