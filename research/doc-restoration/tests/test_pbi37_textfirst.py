@@ -116,6 +116,10 @@ class Pbi37DataAndManifestTest(unittest.TestCase):
             self.assertEqual(pairs[0].degraded.shape, (240, 160, 3))
             self.assertEqual(pairs[0].clean.shape, (480, 320, 3))
             self.assertEqual(pairs[0].protection.shape, (480, 320))
+            self.assertFalse(bool((pairs[0].ink & pairs[0].protection).any()))
+            self.assertIsNotNone(pairs[0].holes)
+            self.assertFalse(bool((pairs[0].holes & pairs[0].protection).any()))
+            self.assertFalse(bool((pairs[0].holes & pairs[0].ink).any()))
 
     @needs_both_fonts
     def test_glyph_fidelity_supports_multifont_manifest(self):
@@ -240,6 +244,122 @@ class Pbi37LossAndModelTest(unittest.TestCase):
                 ref = np.clip(tiling.merge(expected, corners, 50, 44, 8, scale=scale), 0.0, 1.0)
                 self.assertEqual(restored.shape, (50 * scale, 44 * scale, 3))
                 self.assertLess(float(np.abs(restored - ref).max()), 1e-3, name)
+
+    def test_counter_mask_captures_ring_hole_and_excludes_protection(self):
+        import torch
+        from docres.train import compute_counter_mask, loss_fn
+        ink = torch.zeros(1, 1, 25, 25)
+        # 7x7 hollow ring (`。`-shape): strictly enclosed 3x3 interior hole.
+        ink[:, :, 8:15, 8:15] = 1.0
+        ink[:, :, 10:13, 10:13] = 0.0
+        # Open C-shape / dakuten-like gap touching exterior: must stay 0.
+        ink[:, :, 2:7, 2:4] = 1.0
+        ink[:, :, 2:7, 5:7] = 1.0
+        cm = compute_counter_mask(ink)
+        self.assertTrue(bool((cm[:, :, 10:13, 10:13] == 1.0).all()))
+        self.assertEqual(float(cm[:, :, 2:7, 4:5].sum()), 0.0)
+        outside = cm.clone()
+        outside[:, :, 10:13, 10:13] = 0.0
+        self.assertEqual(float(outside.sum()), 0.0)
+
+        cfg = {
+            "ink_weight": 6.0,
+            "ink_dilate": 1,
+            "ssim_weight": 0.0,
+            "counter_weight": 4.0,
+            "counter_overdark_scale": 1.0,
+            "protect_weight": 1.5,
+            "protect_chroma_weight": 2.0,
+        }
+        target = torch.ones(1, 3, 25, 25)
+        target[:, :, 8:15, 8:15] = 0.1
+        target[:, :, 10:13, 10:13] = 1.0
+        pred_open = target.clone()
+        pred_filled = target.clone()
+        pred_filled[:, :, 10:13, 10:13] = 0.1
+        prot_zero = torch.zeros(1, 25, 25)
+        l_open, p_open = loss_fn(pred_open, target, ink.squeeze(1), cfg, protection=prot_zero)
+        l_filled, p_filled = loss_fn(pred_filled, target, ink.squeeze(1), cfg, protection=prot_zero)
+        self.assertEqual(p_open["counter"], 0.0)
+        self.assertGreater(p_filled["counter"], 0.0)
+        self.assertGreater(float(l_filled), float(l_open))
+
+        # Chromatic protection loss penalises hue shift inside protection.
+        prot_box = torch.zeros(1, 25, 25)
+        prot_box[:, 0:6, 0:6] = 1.0
+        pred_tint = target.clone()
+        pred_tint[:, 0, 0:6, 0:6] -= 0.2
+        pred_tint[:, 2, 0:6, 0:6] += 0.2
+        _, p_tint = loss_fn(pred_tint, target, ink.squeeze(1), cfg, protection=prot_box)
+        self.assertGreater(p_tint["protect_chroma"], 0.1)
+
+        # Extreme masks stay finite.
+        for fill in (0.0, 1.0):
+            m = torch.full((1, 25, 25), fill)
+            l, _ = loss_fn(target - 0.1, target, m, cfg, protection=m, holes=m)
+            self.assertTrue(torch.isfinite(l))
+
+    def test_subwindow_ramp_augment_covers_uniformly_dark_patches(self):
+        from docres import train
+        cfg = {
+            "augment": {
+                "prob": 1.0,
+                "illumination_max": 0.42,
+                "noise_sigma_max": 0.0,
+                "subwindow_ramp": True,
+                "gray_noise_prob": 0.0,
+            }
+        }
+        patch = np.full((3, 32, 32), 0.9, dtype=np.float32)
+        a = train.photometric_augment(patch, cfg, np.random.default_rng(7))
+        b = train.photometric_augment(patch, cfg, np.random.default_rng(7))
+        self.assertTrue(np.array_equal(a, b))
+        self.assertTrue(0.0 <= float(a.min()) and float(a.max()) <= 1.0)
+        saw_fully_dark = any(
+            float(train.photometric_augment(patch, cfg, np.random.default_rng(s)).max()) < 0.85
+            for s in range(40)
+        )
+        self.assertTrue(saw_fully_dark, "expected some sub-window ramps to stay entirely below 0.85")
+
+    def test_aux_residual_split_identity_and_export(self):
+        import torch
+        from docres.export import export_onnx
+        from docres.model import ModelConfig, RestorationNet
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = ModelConfig(
+                width=8, blocks=(1, 1, 1), expansion=2, scale=1,
+                aux_mask_head=True, aux_residual_split=True,
+            )
+            net = RestorationNet(cfg).eval()
+            x = torch.rand(1, 3, 32, 32)
+            out, logits = net.forward_with_aux(x)
+            self.assertEqual(tuple(out.shape), (1, 3, 32, 32))
+            self.assertEqual(tuple(logits.shape), (1, 1, 32, 32))
+            self.assertTrue(torch.allclose(out, x, atol=1e-6))
+
+            onnx_path = Path(tmp) / "auxsplit1x.onnx"
+            info = export_onnx(net, onnx_path, 32, checkpoint_meta={"model_config": cfg.to_json()})
+            self.assertEqual(info["opset"], 17)
+            self.assertTrue(info["checkpoint"]["model_config"]["aux_residual_split"])
+            self.assertTrue(
+                set(info["operators"]) <= {
+                    "Add", "Clip", "Constant", "Conv", "DepthToSpace", "Identity", "Mul", "Relu", "Sigmoid"
+                },
+                info["operators"],
+            )
+            if HARNESS and Path(HARNESS).is_file():
+                from docres import infer
+                with torch.no_grad():
+                    net.tail.weight.normal_(0.0, 0.03)
+                    net.text_tail.weight.normal_(0.0, 0.05)
+                export_onnx(net, onnx_path, 32)
+                image = np.random.default_rng(2).random((48, 40, 3)).astype(np.float32)
+                restored, _ = infer.restore_image(image, Path(HARNESS), onnx_path, 32, 8, scale=1)
+                tiles, corners = tiling.split(image, 32, 8)
+                with torch.no_grad():
+                    expected = net(torch.from_numpy(tiles)).numpy()
+                ref = np.clip(tiling.merge(expected, corners, 48, 40, 8, scale=1), 0.0, 1.0)
+                self.assertLess(float(np.abs(restored - ref).max()), 1e-3)
 
 
 if __name__ == "__main__":

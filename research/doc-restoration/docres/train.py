@@ -18,7 +18,7 @@ import torch
 import torch.nn.functional as F
 
 from . import GENERATOR_VERSION
-from .data import Pair, crop_aligned_patch, load_pairs, sample_patch_with_protection
+from .data import Pair, compute_enclosed_holes, crop_aligned_patch, load_pairs, sample_patch_with_protection
 from .fonts import sha256_file
 from .model import ModelConfig, RestorationNet, count_parameters
 
@@ -116,13 +116,40 @@ def _dilate_mask(mask: torch.Tensor, radius: int) -> torch.Tensor:
     return F.max_pool2d(mask, kernel_size=2 * radius + 1, stride=1, padding=radius)
 
 
+def compute_counter_mask(ink_mask: torch.Tensor) -> torch.Tensor:
+    """Strictly enclosed 4-connected white counter holes (e.g. hollow `。`, `口`, `田`).
+
+    Unlike morphological closing, this leaves open gaps such as kana-to-dakuten whitespace at 0.
+    """
+    arr = (ink_mask.detach().cpu().numpy() > 0.5)
+    out = np.zeros(arr.shape, dtype=np.float32)
+    for b in range(arr.shape[0]):
+        out[b, 0] = compute_enclosed_holes(arr[b, 0]).astype(np.float32)
+    return torch.from_numpy(out).to(device=ink_mask.device, dtype=ink_mask.dtype)
+
+
 def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: dict,
             protection: torch.Tensor | None = None,
-            mask_logits: torch.Tensor | None = None) -> tuple[torch.Tensor, dict]:
-    # Ink pixels (optionally dilated to include stroke halos) are upweighted so the model
-    # prioritizes crisp print-like characters over flat paper.
-    text_mask = _dilate_mask(ink.unsqueeze(1), int(cfg.get("ink_dilate", 0)))
+            mask_logits: torch.Tensor | None = None,
+            holes: torch.Tensor | None = None) -> tuple[torch.Tensor, dict]:
+    # Ink pixels (excluding protected regions, optionally dilated to include stroke halos) are
+    # upweighted so the model prioritizes crisp print-like characters without distorting photos.
+    raw_ink = ink.unsqueeze(1)
+    pm = protection.unsqueeze(1) if protection is not None else None
+    clean_ink = raw_ink * (1.0 - pm) if pm is not None else raw_ink
+    text_mask = _dilate_mask(clean_ink, int(cfg.get("ink_dilate", 0)))
+    if pm is not None:
+        text_mask = text_mask * (1.0 - pm)
     weight = 1.0 + cfg["ink_weight"] * text_mask
+    counter_weight = float(cfg.get("counter_weight", 0.0))
+    hm = None
+    if counter_weight > 0:
+        hm = holes.unsqueeze(1) if holes is not None else compute_counter_mask(clean_ink)
+        if pm is not None:
+            hm = hm * (1.0 - pm)
+        # Scale with `.mean()` (same denominator N as L1) so enclosed holes stay clean
+        # without overwhelming stroke darkness or bleaching thin Mincho strokes.
+        weight = weight + counter_weight * hm
     l1 = (weight * (pred - target).abs()).mean()
     ssim = ssim_loss_map(pred, target)
     total = l1 + cfg["ssim_weight"] * (1.0 - ssim)
@@ -135,15 +162,32 @@ def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: di
         stroke = stroke_loss(pred, target)
         total = total + cfg["stroke_weight"] * stroke
         parts["stroke"] = float(stroke.detach())
+    if hm is not None and counter_weight > 0:
+        overdark = F.relu(_darkness(pred) - _darkness(target))
+        counter_dark = (hm * overdark).mean()
+        counter_scale = float(cfg.get("counter_overdark_scale", 1.0))
+        total = total + counter_weight * counter_scale * counter_dark
+        parts["counter"] = float(counter_dark.detach())
     protect_weight = float(cfg.get("protect_weight", 0.0))
-    if protection is not None and protect_weight > 0:
-        pm = protection.unsqueeze(1)
+    if pm is not None and protect_weight > 0:
         prot = (pm * (pred - target).abs()).sum() / (pm.sum() + 1e-6)
         total = total + protect_weight * prot
         parts["protect"] = float(prot.detach())
+    protect_chroma_weight = float(cfg.get("protect_chroma_weight", 0.0))
+    if pm is not None and protect_chroma_weight > 0:
+        pred_ch = pred - pred.mean(dim=1, keepdim=True)
+        targ_ch = target - target.mean(dim=1, keepdim=True)
+        prot_chroma = (pm * (pred_ch - targ_ch).abs()).sum() / (pm.sum() + 1e-6)
+        total = total + protect_chroma_weight * prot_chroma
+        parts["protect_chroma"] = float(prot_chroma.detach())
     aux_mask_weight = float(cfg.get("aux_mask_weight", 0.0))
     if mask_logits is not None and aux_mask_weight > 0:
-        aux_bce = F.binary_cross_entropy_with_logits(mask_logits, text_mask.clamp(0.0, 1.0))
+        bce_map = F.binary_cross_entropy_with_logits(mask_logits, text_mask.clamp(0.0, 1.0), reduction="none")
+        if pm is not None:
+            bce_w = 1.0 + 2.0 * pm
+            aux_bce = (bce_w * bce_map).sum() / (bce_w.sum() + 1e-6)
+        else:
+            aux_bce = bce_map.mean()
         total = total + aux_mask_weight * aux_bce
         parts["aux_mask"] = float(aux_bce.detach())
     return total, parts
@@ -156,67 +200,115 @@ def _ink_centres(pair: Pair) -> np.ndarray:
 def photometric_augment(deg: np.ndarray, cfg: dict, rng: np.random.Generator) -> np.ndarray:
     """Input-only illumination ramp and Gaussian noise; the target patch is left untouched.
 
-    The ranges are narrower than the illum-noise family's, so that family stays mostly
-    unseen; any overlap is stated in the results memo.
+    When `subwindow_ramp` is true, samples arbitrary sub-window segments along a full-page
+    illumination gradient (covering dark margin tiles) plus optional mild 2D corner shading
+    and grayscale noise. Otherwise preserves the legacy PBI-23/37 behaviour.
     """
     aug = cfg.get("augment")
     if not aug or rng.random() >= aug["prob"]:
         return deg
-    size = deg.shape[-1]
+    if not aug.get("subwindow_ramp", False):
+        size = deg.shape[-1]
+        depth = rng.uniform(0.0, aug["illumination_max"])
+        ramp = np.linspace(1.0 - depth, 1.0, size, dtype=np.float32)
+        if rng.random() < 0.5:
+            ramp = ramp[::-1]
+        deg = deg * (ramp[None, None, :] if rng.random() < 0.5 else ramp[None, :, None])
+        sigma = rng.uniform(0.0, aug["noise_sigma_max"]) / 255.0
+        deg = deg + rng.normal(0.0, sigma, deg.shape).astype(np.float32)
+        return np.clip(deg, 0.0, 1.0).astype(np.float32)
+
+    h, w = deg.shape[-2], deg.shape[-1]
+    horiz = rng.random() < 0.5
     depth = rng.uniform(0.0, aug["illumination_max"])
-    ramp = np.linspace(1.0 - depth, 1.0, size, dtype=np.float32)
+    span = rng.uniform(0.15, 1.0)
+    u0 = rng.uniform(0.0, 1.0 - span)
+    u1 = u0 + span
+    ramp_len = w if horiz else h
+    ramp = np.linspace(1.0 - depth * (1.0 - u0), 1.0 - depth * (1.0 - u1), ramp_len, dtype=np.float32)
     if rng.random() < 0.5:
         ramp = ramp[::-1]
-    deg = deg * (ramp[None, None, :] if rng.random() < 0.5 else ramp[None, :, None])
+    deg = deg * (ramp[None, None, :] if horiz else ramp[None, :, None])
+    if rng.random() < 0.25:
+        depth2 = rng.uniform(0.0, depth * 0.5)
+        span2 = rng.uniform(0.15, 1.0)
+        v0 = rng.uniform(0.0, 1.0 - span2)
+        v1 = v0 + span2
+        orth_len = h if horiz else w
+        ramp2 = np.linspace(1.0 - depth2 * (1.0 - v0), 1.0 - depth2 * (1.0 - v1), orth_len, dtype=np.float32)
+        if rng.random() < 0.5:
+            ramp2 = ramp2[::-1]
+        deg = deg * (ramp2[None, :, None] if horiz else ramp2[None, None, :])
     sigma = rng.uniform(0.0, aug["noise_sigma_max"]) / 255.0
-    deg = deg + rng.normal(0.0, sigma, deg.shape).astype(np.float32)
-    return np.clip(deg, 0.0, 1.0).astype(np.float32)
+    if rng.random() < float(aug.get("gray_noise_prob", 0.0)):
+        noise = rng.normal(0.0, sigma, (1, h, w)).astype(np.float32)
+    else:
+        noise = rng.normal(0.0, sigma, deg.shape).astype(np.float32)
+    return np.clip(deg + noise, 0.0, 1.0).astype(np.float32)
 
 
 def make_batch(pairs: list[Pair], centres: dict[str, np.ndarray], cfg: dict, rng: np.random.Generator,
-               device: torch.device, include_protection: bool = False):
+               device: torch.device, include_protection: bool = False,
+               include_holes: bool = False):
     size = cfg["patch"]
     scale = int(cfg["model"].get("scale", 1))
-    xs, ys, inks, prots = [], [], [], []
+    hr_size = size * scale
+    ink_prob = float(cfg["ink_patch_prob"])
+    xs, ys, inks, prots, holes_list = [], [], [], [], []
     for _ in range(cfg["batch"]):
         pair = pairs[int(rng.integers(len(pairs)))]
         h_lr, w_lr, _ = pair.degraded.shape
-        pts = centres[pair.page_id]
-        if len(pts) and rng.random() < cfg["ink_patch_prob"]:
-            cy_hr, cx_hr = pts[int(rng.integers(len(pts)))]
+        i_pts = centres[pair.page_id]
+        if len(i_pts) and rng.random() < ink_prob:
+            cy_hr, cx_hr = i_pts[int(rng.integers(len(i_pts)))]
             y = int(np.clip(cy_hr // scale - size // 2, 0, h_lr - size))
             x = int(np.clip(cx_hr // scale - size // 2, 0, w_lr - size))
-            deg, clean, ink, prot = crop_aligned_patch(pair, y, x, size, scale)
         else:
-            deg, clean, ink, prot = sample_patch_with_protection(pair, size, rng, scale)
+            y = int(rng.integers(0, h_lr - size + 1))
+            x = int(rng.integers(0, w_lr - size + 1))
+        deg, clean, ink, prot = crop_aligned_patch(pair, y, x, size, scale)
         xs.append(photometric_augment(deg, cfg, rng))
         ys.append(clean)
         inks.append(ink.astype(np.float32))
         prots.append(prot.astype(np.float32))
+        if include_holes:
+            if pair.holes is not None:
+                h_crop = pair.holes[y * scale:y * scale + hr_size, x * scale:x * scale + hr_size].astype(np.float32)
+            else:
+                h_crop = np.zeros((hr_size, hr_size), dtype=np.float32)
+            holes_list.append(h_crop)
     to = lambda a: torch.from_numpy(np.stack(a)).to(device)
+    if include_holes:
+        return to(xs), to(ys), to(inks), to(prots), to(holes_list)
     if include_protection:
         return to(xs), to(ys), to(inks), to(prots)
     return to(xs), to(ys), to(inks)
 
 
-def fixed_val_patches(pairs: list[Pair], cfg: dict, include_protection: bool = False):
+def fixed_val_patches(pairs: list[Pair], cfg: dict, include_protection: bool = False,
+                      include_holes: bool = False):
     rng = np.random.default_rng(cfg["seed"] + 1)
     centres = {p.page_id: _ink_centres(p) for p in pairs}
     # Half of the patches are centred on ink so validation reflects glyph quality, not paper.
     vcfg = dict(cfg, batch=cfg["val_patches"], ink_patch_prob=0.5, augment=None)
-    return make_batch(pairs, centres, vcfg, rng, torch.device("cpu"), include_protection=include_protection)
+    return make_batch(pairs, centres, vcfg, rng, torch.device("cpu"),
+                      include_protection=include_protection, include_holes=include_holes)
 
 
 def evaluate_patches(model: RestorationNet, data, device: torch.device, cfg: dict) -> dict:
-    if len(data) == 4:
+    if len(data) == 5:
+        x, y, ink, prot, holes = (t.to(device) for t in data)
+    elif len(data) == 4:
         x, y, ink, prot = (t.to(device) for t in data)
+        holes = None
     else:
         x, y, ink = (t.to(device) for t in data)
         prot = None
+        holes = None
     model.eval()
     with torch.no_grad():
         pred, mask_logits = model.forward_with_aux(x)
-        loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits)
+        loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits, holes=holes)
         mse = float(((pred - y) ** 2).mean())
         ref_in = x if x.shape[-2:] == y.shape[-2:] else F.interpolate(x, size=y.shape[-2:], mode="nearest")
         base_mse = float(((ref_in - y) ** 2).mean())
@@ -224,7 +316,7 @@ def evaluate_patches(model: RestorationNet, data, device: torch.device, cfg: dic
     psnr = lambda m: 10 * math.log10(1.0 / max(m, 1e-12))
     out = {"val_loss": float(loss), "val_l1": parts["l1"], "val_ssim": parts["ssim"],
            "val_psnr": psnr(mse), "input_psnr": psnr(base_mse)}
-    for key in ("grad", "stroke", "protect", "aux_mask"):
+    for key in ("grad", "stroke", "counter", "protect", "protect_chroma", "aux_mask"):
         if key in parts:
             out[f"val_{key}"] = parts[key]
     return out
@@ -250,7 +342,7 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
     train_pairs = load_pairs(dataset, "train", scale=model_cfg.scale)
     val_pairs = load_pairs(dataset, "val", scale=model_cfg.scale)
     centres = {p.page_id: _ink_centres(p) for p in train_pairs}
-    val_data = fixed_val_patches(val_pairs, cfg, include_protection=True)
+    val_data = fixed_val_patches(val_pairs, cfg, include_protection=True, include_holes=True)
 
     model = RestorationNet(model_cfg).to(device).train()
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg.get("weight_decay", 0.0))
@@ -267,6 +359,7 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
         "device": str(device),
         "scale": model_cfg.scale,
         "aux_mask_head": model_cfg.aux_mask_head,
+        "aux_residual_split": model_cfg.aux_residual_split,
         "train_pages": len(train_pairs),
         "val_pages": len(val_pairs),
         "parameters": count_parameters(model),
@@ -284,9 +377,10 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
     start = time.time()
     last_val = {}
     for step in range(1, cfg["steps"] + 1):
-        x, y, ink, prot = make_batch(train_pairs, centres, cfg, rng, device, include_protection=True)
+        x, y, ink, prot, holes = make_batch(train_pairs, centres, cfg, rng, device,
+                                            include_protection=True, include_holes=True)
         pred, mask_logits = model.forward_with_aux(x)
-        loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits)
+        loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits, holes=holes)
         if not torch.isfinite(loss):
             raise RuntimeError(f"non-finite loss at step {step}")
         opt.zero_grad(set_to_none=True)

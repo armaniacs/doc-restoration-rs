@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .audit import audit_dataset
 
@@ -28,6 +28,19 @@ class Pair:
     clean: np.ndarray     # (H*scale)x(W*scale)x3 float32 in [0, 1]
     ink: np.ndarray       # (H*scale)x(W*scale) bool, True where the clean page has dark ink
     protection: np.ndarray | None = None  # optional (H*scale)x(W*scale) bool
+    holes: np.ndarray | None = None       # optional (H*scale)x(W*scale) bool, enclosed white holes
+
+
+def compute_enclosed_holes(ink: np.ndarray) -> np.ndarray:
+    """Return bool mask of 4-connected white regions strictly enclosed by `ink`."""
+    h, w = ink.shape
+    if h == 0 or w == 0:
+        return np.zeros((h, w), dtype=bool)
+    padded = Image.new("L", (w + 2, h + 2), 0)
+    padded.paste(Image.fromarray(ink.astype(np.uint8) * 255), (1, 1))
+    ImageDraw.floodfill(padded, (0, 0), 128)
+    interior = np.asarray(padded)[1:-1, 1:-1] == 0
+    return interior & (~ink)
 
 
 def _read(path: Path) -> np.ndarray:
@@ -86,8 +99,10 @@ def load_pairs(dataset: Path, split: str, limit: int | None = None, scale: int =
         if protection.shape != clean.shape[:2]:
             raise DataError(f"{entry['page_id']}: protection mask shape differs from clean image")
         luminance = clean @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+        ink = (luminance < 0.5) & (~protection)
+        holes = compute_enclosed_holes(ink) & (~protection)
         pairs.append(Pair(entry["page_id"], meta["degradation"]["family"], degraded, clean,
-                          luminance < 0.5, protection))
+                          ink, protection, holes))
     if not pairs:
         raise DataError(f"split {split!r} has no pages")
     return pairs
