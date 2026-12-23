@@ -196,3 +196,90 @@ CLI=/Users/yaar/.cache/cargo-target/release/doc-restoration
   1. 学習 `augment` の `illumination_max`（`0.22 -> 0.40`）と `noise_sigma_max`（`12.0 -> 18.0`）を拡張し、強照明ムラ耐性を確保する。
   2. 句点 `。` や小文字中抜きを保持する局所重み・細線損失を追加し、H3 回帰件数を低減する。
 - 実スキャン目視で許容範囲であれば、`pbi37-1x-auxmask` と `pbi37-2x-textfirst` を公式候補として PBI-25（モデルマニフェスト・crates.io 公開仕上げ）へ進む。
+
+## 8. PBI-37b 改善ラウンド結果（2026-12-23）
+
+PBI-37 の 2 点の課題（句点 `。` の中抜き潰れ、強照明ムラ + 高ノイズ境界のムラ・ハロー）を解消するため、PBI-37b を実施した。成果物は `/tmp/docres-pbi37b/` に隔離保管し、既存 `/tmp/docres-pbi37/` と `test` 分割の封印は維持した。
+
+### 8.1 特定した根本原因と修正内容
+
+1. **写真内画素のインク誤ラベリング解消（`docres/data.py`）**: 従来の `ink = luminance < 0.5` では写真領域の約 80%（`val-0003` で 50,936 px / `83.4%`）が `ink` に混入していたため、`ink = (luminance < 0.5) & (~protection)` へ修正。結果として `val_aux_mask` が `0.3129 -> 0.0830` まで低下した。
+2. **残差分離型補助マスクヘッド（`docres/model.py`）**: パターン③へ `aux_residual_split` を追加し、`self.tail`（紙地・照明ムラ・ノイズの滑らかな補正）と `sigmoid(mask_logits) * self.text_tail`（文字部シャープ化）に分離した。パラメータ増は `+676`（`178,443 -> 179,119`）。
+3. **強照明ムラ・色転び対策（`docres/train.py`）**: 任意切り出し `subwindow_ramp`（`illumination_max=0.42`, `noise_sigma_max=22.0`, 25% で 2D 影・25% でグレースケールノイズ）、保護領域色ズレ損失 `protect_chroma_weight=2.0`、保護領域重み付き補助マスク BCE を追加した。
+4. **完全閉領域の穴マスク + `.mean()` スケール損失（`docres/data.py`, `docres/train.py`）**:
+   - *v1 試作の教訓*: 最初はモルフォロジカル閉処理 `closing_r2` と `/ cm.sum()` 正規化（`counter_weight=2.5`, `counter_overdark_scale=2.0`, `counter_patch_prob=0.25`, `stroke_weight=0.06`）を試したところ、`val-0008` は大幅に改善した一方、濁点・半濁点の開いた隙間まで白化してしまい、線幅が薄く白抜けして H3 が `0.9739〜0.9760`（回帰 27〜31 件）、OCR CER が `0.1664〜0.1830` へ悪化した。
+   - *v2 本学習の修正*: Pillow `ImageDraw.floodfill`（4 連結）による `compute_enclosed_holes` に置換し、`。` の完全閉領域（13/13 px）のみ捕捉し `が=0, だ=0, 行=0` を維持した。さらに `.mean()` スケールへ戻し、`stroke_weight=0.15` を復帰した（1x は薄壁保護のため `counter_weight=2.0`, `counter_overdark_scale=0.5`、2x は `counter_weight=4.0`, `counter_overdark_scale=1.0`）。
+
+### 8.2 PBI-37b 学習済みモデルと ONNX（`/tmp/docres-pbi37b/models/`、opset 17）
+
+全 3 モデルとも `seed=37`, `steps=2400`, `batch=16`, `lr=0.002`, `ink_weight=6.0`, `ink_dilate=1`, `ssim_weight=0.2`, `grad_weight=0.5`, `stroke_weight=0.15`, `protect_weight=1.5`, `protect_chroma_weight=2.0`, `ink_patch_prob=0.65`, `augment={prob:0.70, illumination_max:0.42, noise_sigma_max:22.0, subwindow_ramp:true, gray_noise_prob:0.25}`。
+
+| モデル名 | 設定要点 | パラメータ | 学習時間 | best step / val_loss | val_psnr (in->out) | val_ssim | val_stroke | val_aux_mask |
+| --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| `pbi37b-1x-textfirst` | width 24, scale 1, patch 128, counter 2.0/0.5 | 178,443 | 715.0 s | 2200 / 0.6493 | 18.28 -> 22.54 dB | 0.9085 | 0.2613 | - |
+| `pbi37b-1x-auxmask` | width 24, scale 1, patch 128, aux+split, counter 2.0/0.5 | 179,119 | 745.9 s | 2400 / 0.7646 | 18.28 -> 22.27 dB | 0.9460 | 0.2423 | 0.0830 |
+| `pbi37b-2x-textfirst` | width 20, scale 2, patch 64, counter 4.0/1.0 | 139,379 | 373.8 s | 2400 / 0.7382 | 17.30 -> 21.68 dB | 0.9199 | 0.2809 | - |
+
+注: `ink` から保護領域を除外したため、`fixed_val_patches`（`input_psnr`）と損失項目が PBI-37 とは異なる。
+
+| ファイル名 | サイズ (B) | 入出力形状 | ノード数 | 演算子 | SHA-256 |
+| --- | ---: | --- | ---: | --- | --- |
+| `pbi37b-1x-textfirst.onnx` | 721,876 | `[1,3,256,256]` -> `[1,3,256,256]` | 42 | Add, Clip, Conv, DepthToSpace, Relu | `47e08711745e52360a12bd554dc7bb4607d79602ae7ef3d21022724919acb451` |
+| `pbi37b-1x-auxmask.onnx` | 725,538 | `[1,3,256,256]` -> `[1,3,256,256]` | 47 | Add, Clip, Conv, DepthToSpace, Mul, Relu, Sigmoid | `34e2900a5086ee3cbf9bd47aaf55233363b1857fe5820c80c3409ff276635eba` |
+| `pbi37b-2x-textfirst.onnx` | 567,351 | `[1,3,128,128]` -> `[1,3,256,256]` | 47 | Add, Clip, Conv, DepthToSpace, Relu | `6ebe781bb7675dd9e4edd38ba54f8ccabddd95df006ff432c92f74d44b816a08` |
+| `pbi37b-2x-textfirst-t256.onnx` | 567,379 | `[1,3,256,256]` -> `[1,3,512,512]` | 47 | Add, Clip, Conv, DepthToSpace, Relu | `ba5e0758171a9db99b3a96e3c4f101b736a07f17a7ac58117ed03e1188a94ed8` |
+
+`pbi37b-2x-textfirst-t256.onnx`（GUI `tileSize=256` 用）はリリース CLI の `val-0003.png`（`--scale 2x --tile-size 256`）で推論確認済み（`372.5 ms`）。
+
+### 8.3 A4 150 DPI CPU 速度・RSS と CLI 処理時間（PBI-37 vs PBI-37b）
+
+| モデル | PBI-37 初回 / warm / RSS | PBI-37b 初回 / warm / RSS | load/opt (ms) | CLI 1 頁平均 (ms) |
+| --- | --- | --- | ---: | --- |
+| `1x-textfirst` | 2376.0 ms / 49.08 ms/t / 221,328 KB | 2385.5 ms / 52.87 ms/t / 221,312 KB | 53.8 | tf `696.0` / fp `642.5` |
+| `1x-auxmask` | 2420.1 ms / 50.29 ms/t / 221,840 KB | 2668.7 ms / 55.35 ms/t / 222,016 KB | 17.2 | tf `766.9` / fp `716.9` |
+| `2x-textfirst` (t=128) | 840.4 ms / 17.49 ms/t / 129,952 KB | 857.3 ms / 17.90 ms/t / 129,920 KB | 15.9 | tf `320.3` / fp `303.0` |
+
+### 8.4 副次 OCR（`pdfukei 0.9.9`）・保護指標・H3 比較（PBI-37 -> PBI-37b、`val` 20 頁）
+
+| 方式 | CER (macro) | CER `illum-noise` | CER `second-order-mid` | WER | counter | diacritic | lum d | hue d (deg) | sat d | PSNR (dB) | SSIM |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `onnx-1x-aux-fp` (37b) | **0.1306** | 0.0497 | 0.2115 | 0.5149 | 0.9615 | **0.8095** | 0.0360 | 4.47 | 0.0143 | 25.75 | **0.9480** |
+| `onnx-1x-aux-tf` (37 -> 37b) | 0.1402 -> **0.1306** | 0.0746 -> 0.0521 | 0.2057 -> 0.2092 | 0.4911 | 0.9615 | 0.7901 -> **0.8095** | 0.0340 | 5.43 -> **2.64** | 0.0122 | 24.04 -> 25.24 | 0.8482 -> 0.8910 |
+| `onnx-1x-fp` (37 -> 37b) | 0.1394 -> 0.1369 | 0.0604 -> **0.0485** | 0.2184 -> 0.2253 | 0.5119 | 0.8846 | 0.7627 | **0.0181** | 14.91 -> 8.80 | 0.0285 | 24.79 -> **26.24** | 0.9091 |
+| `onnx-1x-tf` (37 -> 37b) | 0.1410 -> 0.1375 | 0.0556 -> **0.0485** | 0.2264 -> 0.2264 | **0.4804** | 0.8846 | 0.7651 | 0.0195 | 13.95 -> 4.55 | 0.0202 | 24.08 -> 25.59 | 0.8607 |
+| `onnx-2x-fp` (37 -> 37b) | 0.1359 -> 0.1352 | 0.0592 -> 0.0521 | 0.2126 -> 0.2184 | 0.5214 | 0.8462 | 0.5895 -> 0.6421 | 0.0203 | 11.87 -> 7.82 | 0.0237 | 23.95 -> 25.50 | 0.9315 |
+| `onnx-2x-tf` (37 -> 37b) | 0.1324 -> 0.1393 | 0.0544 -> 0.0580 | 0.2103 -> 0.2207 | 0.5274 | 0.8462 | 0.5895 -> 0.6421 | 0.0300 | 10.33 -> 6.30 | 0.0209 | 22.46 -> 23.07 | 0.8725 |
+
+#### H3 字形忠実度（多フォントテンプレート照合 vs `degraded`）
+
+| 方式 | PBI-37 正解率 (reg) | PBI-37b 正解率 (reg) | `mid` 反転 (/1000) | fixed | PBI-37b 主な退行内訳 |
+| --- | --- | --- | ---: | ---: | --- |
+| `onnx-1x-tf` / `-fp` | 0.9890 (9) | **0.9904 (7)** | 9.4 | 10 | `。->、 x4, 行->日 x1, で->て x1, 」->1 x1` |
+| `onnx-1x-aux-tf` / `-fp` | 0.9897 (8) | 0.9890 (9) | 12.1 | 10 | `。->、 x6, 版->価 x1, 行->日 x1, で->て x1` |
+| `onnx-2x-tf` / `-fp` | 0.9883 (10) | **0.9911 (6)** | **8.1** | 10 | `。->、 x5, 行->日 x1` |
+
+#### `illum-noise` 左余白紙地 `L-pap` / 保護領域 `prot` MAE 比較（強照明ムラ上位 3 頁）
+
+| 頁 (`il`, `ns`) | PBI-37 `1x-fp` / `1x-aux-tf` / `2x-fp` | PBI-37b `1x-fp` / `1x-aux-fp` / `1x-aux-tf` / `2x-fp` |
+| --- | --- | --- |
+| `val-0004` (`0.32`, `13.13`) | `0.196/0.088` / `0.153/0.076` / `0.194/0.093` | **`0.020/0.023`** / **`0.022/0.031`** / **`0.022/0.031`** / **`0.020/0.033`** |
+| `val-0008` (`0.34`, `13.20`) | `0.218/0.070` / `0.186/0.083` / `0.205/0.078` | **`0.022/0.058`** / **`0.024/0.045`** / **`0.024/0.071`** / **`0.022/0.060`** |
+| `val-0012` (`0.32`, `18.13`) | `0.177/0.100` / `0.181/0.119` / `0.154/0.103` | **`0.023/0.051`** / **`0.023/0.087`** / **`0.023/0.087`** / **`0.024/0.055`** |
+
+注: `text-first` モードは Rust の文字領域マスクで非文字の暗い背景をそのまま保持するため、強い照明ムラ頁（`val-0004/0008/0018`）の左余白では `onnx-2x-tf` や `val-0018` の `1x-tf/aux-tf` が `L-pap=0.187〜0.244` を保持する。**紙地ムラごと白く均一化したいスキャンでは `full-page` モード（`aux_residual_split` 付き `pbi37b-1x-auxmask` 推奨）が有効**。
+
+### 8.5 合成目視確認所見と残課題
+
+確認画像（`/tmp/docres-pbi37b/restored/onnx-1x-{aux-fp,fp}/val-0008.png` および `/tmp/docres-pbi37b/visual-compare/{val-0003/1x,val-0005/1x,val-0008/1x-fp}/page-0001-compare.png`）:
+- **`val-0008`（強照明ムラ + 高ノイズ）**: `pbi37b-1x-auxmask`（`full-page`）は左右端までムラ・ハローゼロの均一な白紙になり、文字・ルビはくっきり黒、写真内部も滑らかで破綻なし。`pbi37b-1x-textfirst` は左端にごく薄い雲状ムラが残った。
+- **`val-0005`（強劣化明朝）**: `pbi37b-1x-textfirst` は背景に薄い雲状ノイズがわずかに残った一方、**`pbi37b-1x-auxmask` は紙地が完全に澄んだ白で、文字のコントラストと均一性が一段上**。
+- **`val-0003`（明朝 `mixed-ruby`）**: 1x・2x ともに白抜けゼロ、小文字ルビまでくっきり印刷物調、写真も滑らか。
+- **正直な残課題**: `second-order-mid` における低解像度 `。` の H3 `。->、`（`1x-tf`: `5->4`, `1x-aux`: `7->6`, `2x`: `5->5`）は完全ゼロにはなっていない（`val-0005` では目視・相関ともに中抜きが回復したが、12.5〜25 px セルの強異方性ぼけでは物理的に穴が 1〜2 px のため一部残存）。
+
+### 8.6 オーナー実スキャン目視確認用モデル（PBI-37b 推奨セット）
+
+- **第一推奨 1x（`aux_residual_split`、`tileSize=256`、`full-page` も推奨比較）**: `/tmp/docres-pbi37b/models/pbi37b-1x-auxmask.onnx`
+- 1x パターン②（`tileSize=256`）: `/tmp/docres-pbi37b/models/pbi37b-1x-textfirst.onnx`
+- 2x GUI 用（`tileSize=256`）: `/tmp/docres-pbi37b/models/pbi37b-2x-textfirst-t256.onnx`
+- 2x CLI 高速版（`tileSize=128`）: `/tmp/docres-pbi37b/models/pbi37b-2x-textfirst.onnx`
+- **PBI-25 判定**: 引き続き **HOLD（オーナー実スキャン目視 go 待ち）**。

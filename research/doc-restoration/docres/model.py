@@ -21,6 +21,7 @@ class ModelConfig:
     expansion: int = 2
     scale: int = 1
     aux_mask_head: bool = False
+    aux_residual_split: bool = False
 
     def __post_init__(self) -> None:
         if self.scale not in (1, 2):
@@ -39,6 +40,7 @@ class ModelConfig:
             expansion=int(d["expansion"]),
             scale=int(d.get("scale", 1)),
             aux_mask_head=bool(d.get("aux_mask_head", False)),
+            aux_residual_split=bool(d.get("aux_residual_split", False)),
         )
 
 
@@ -71,6 +73,7 @@ class RestorationNet(nn.Module):
         self.cfg = cfg
         self.scale = cfg.scale
         self.aux_mask_head = cfg.aux_mask_head
+        self.aux_residual_split = cfg.aux_residual_split
         w = cfg.width
         e = cfg.expansion
         self.head = nn.Conv2d(3, w, 3, padding=1)
@@ -110,6 +113,12 @@ class RestorationNet(nn.Module):
         # Start as the identity so early training only has to learn the correction.
         nn.init.zeros_(self.tail.weight)
         nn.init.zeros_(self.tail.bias)
+        if self.aux_mask_head and self.aux_residual_split:
+            self.text_tail = nn.Conv2d(w, 3, 3, padding=1)
+            nn.init.zeros_(self.text_tail.weight)
+            nn.init.zeros_(self.text_tail.bias)
+        else:
+            self.text_tail = None
 
     def forward_with_aux(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
         s0 = self.enc0(self.head(x))
@@ -123,11 +132,16 @@ class RestorationNet(nn.Module):
         else:
             feat = d0
             base = x
-        delta = self.tail(feat)
         mask_logits = None
         if self.mask_head is not None:
             mask_logits = self.mask_head(feat)
-            delta = torch.sigmoid(mask_logits) * delta
+            if self.text_tail is not None:
+                # Base residual handles smooth paper/illumination/denoise; text_tail sharpens gated text.
+                delta = self.tail(feat) + torch.sigmoid(mask_logits) * self.text_tail(feat)
+            else:
+                delta = torch.sigmoid(mask_logits) * self.tail(feat)
+        else:
+            delta = self.tail(feat)
         return torch.clamp(base + delta, 0.0, 1.0), mask_logits
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
