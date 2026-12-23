@@ -29,6 +29,7 @@ pub mod types;
 pub use error::RestorationError;
 pub use restorer::Restorer;
 pub use types::{
-    ClassicalConfig, MaskStats, ModelSource, ModelSpec, RegionPolicy, RestorationMethod,
-    RestorationResult, RestoreRequest, RestorerConfig, ScaleMode, TextRegionConfig,
+    ClassicalConfig, ClassicalPreset, MaskStats, ModelSource, ModelSpec, RegionPolicy,
+    RestorationMethod, RestorationResult, RestoreRequest, RestorerConfig, ScaleMode,
+    TextRegionConfig,
 };

@@ -25,6 +25,7 @@
         <button id="mode-split" class="active" type="button">分割</button>
         <button id="mode-side" type="button">並列</button>
         <button id="btn-mask" type="button">文字マスク</button>
+        <button id="btn-diff" type="button">差分強調</button>
       </div>
 
       <div class="toolbar-group">
@@ -52,7 +53,10 @@
             <div id="split-after-clip" class="split-after-clip">
               <img id="split-right-img" alt="比較 B">
             </div>
+            <img id="split-diff-img" class="diff-layer" alt="差分強調" hidden>
             <img id="split-mask-img" class="mask-layer" alt="文字マスク" hidden>
+            <span id="split-left-tag" class="pane-tag pane-tag-left">A</span>
+            <span id="split-right-tag" class="pane-tag pane-tag-right">B</span>
             <div id="split-divider" class="split-divider">
               <div class="split-handle">&lt;|&gt;</div>
             </div>
@@ -60,12 +64,13 @@
 
           <div id="side-wrap" class="side-by-side-wrap" hidden>
             <div id="side-left-frame" class="pane-frame">
-              <span class="pane-tag">A</span>
+              <span id="side-left-tag" class="pane-tag">A</span>
               <img id="side-left-img" alt="比較 A">
             </div>
             <div id="side-right-frame" class="pane-frame">
-              <span class="pane-tag">B</span>
+              <span id="side-right-tag" class="pane-tag">B</span>
               <img id="side-right-img" alt="比較 B">
+              <img id="side-diff-img" class="diff-layer" alt="差分強調" hidden>
               <img id="side-mask-img" class="mask-layer" alt="文字マスク" hidden>
             </div>
           </div>
@@ -99,6 +104,14 @@
               <option value="full-page">全頁一様</option>
             </select>
           </label>
+          <label id="left-strength-row" class="field" hidden>
+            <span>強さ</span>
+            <select id="left-strength">
+              <option value="mild">弱</option>
+              <option value="standard" selected>標準</option>
+              <option value="crisp">くっきり</option>
+            </select>
+          </label>
           <div id="left-model-row" class="model-row" hidden>
             <input id="left-model-path" type="text" placeholder="model.onnx">
             <button id="left-model-browse" type="button">参照</button>
@@ -127,6 +140,14 @@
             <select id="right-region">
               <option value="text-first" selected>文字優先</option>
               <option value="full-page">全頁一様</option>
+            </select>
+          </label>
+          <label id="right-strength-row" class="field">
+            <span>強さ</span>
+            <select id="right-strength">
+              <option value="mild">弱</option>
+              <option value="standard" selected>標準</option>
+              <option value="crisp">くっきり</option>
             </select>
           </label>
           <div id="right-model-row" class="model-row" hidden>

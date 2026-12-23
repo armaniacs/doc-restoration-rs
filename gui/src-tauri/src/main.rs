@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use doc_restoration::{Restorer, RestorerConfig, ScaleMode};
+use doc_restoration::{ClassicalConfig, ClassicalPreset, Restorer, RestorerConfig, ScaleMode};
 use doc_restoration_cli::{
     inspect_input, load_page, preview_page, restore_file, AppError, DocumentInfo, MethodChoice,
     PageGeometry, RegionChoice, RestoreOptions, RestoreSummary,
 };
+use image::imageops::{resize, FilterType};
 use image::{DynamicImage, GrayImage, ImageFormat, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -119,6 +120,8 @@ impl Default for AppState {
 struct GuiSideOptions {
     scale: String,
     method: String,
+    #[serde(default)]
+    strength: Option<String>,
     model_path: Option<String>,
     expected_sha256: Option<String>,
     region: String,
@@ -129,6 +132,17 @@ struct GuiSideOptions {
 }
 
 impl GuiSideOptions {
+    fn classical_preset(&self) -> Result<ClassicalPreset, String> {
+        match self.strength.as_deref().unwrap_or("standard").trim() {
+            "" | "standard" => Ok(ClassicalPreset::Standard),
+            "mild" => Ok(ClassicalPreset::Mild),
+            "crisp" => Ok(ClassicalPreset::Crisp),
+            other => Err(format!(
+                "未対応の復元強度です: {other}（mild / standard / crisp）"
+            )),
+        }
+    }
+
     fn to_restore_options(&self, pages: Option<String>) -> Result<RestoreOptions, String> {
         let scale = match self.scale.as_str() {
             "1x" => ScaleMode::X1,
@@ -144,6 +158,7 @@ impl GuiSideOptions {
                 ))
             }
         };
+        let classical = ClassicalConfig::from_preset(self.classical_preset()?);
         let tile_size = self.tile_size.unwrap_or(256);
         let overlap = self.overlap.unwrap_or(16);
         let method = match self.method.as_str() {
@@ -178,6 +193,7 @@ impl GuiSideOptions {
             scale,
             method,
             region,
+            classical,
             dpi: self.dpi,
             jpeg_quality: self.jpeg_quality,
             pages,
@@ -189,6 +205,13 @@ impl GuiSideOptions {
 
     fn cache_method_key(&self) -> String {
         match self.method.as_str() {
+            "classical" => format!(
+                "classical:{}",
+                self.strength
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("standard")
+            ),
             "onnx" => format!(
                 "onnx:{}:{}:{}:{}",
                 self.model_path.as_deref().unwrap_or(""),
@@ -209,6 +232,8 @@ struct ComparePreviewRequest {
     left: GuiSideOptions,
     right: GuiSideOptions,
     include_mask: bool,
+    #[serde(default)]
+    include_diff: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -232,6 +257,8 @@ struct ComparePreviewResponse {
     left: SideRenderPayload,
     right: SideRenderPayload,
     mask_data_url: Option<String>,
+    diff_data_url: Option<String>,
+    diff_changed_ratio: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -289,6 +316,66 @@ fn encode_png_data_url(rgba_or_rgb: &DynamicImage) -> Result<String, String> {
     Ok(format!(
         "data:image/png;base64,{}",
         BASE64_STANDARD.encode(&buf)
+    ))
+}
+
+fn decode_png_data_url(url: &str) -> Result<DynamicImage, String> {
+    let encoded = url
+        .strip_prefix("data:image/png;base64,")
+        .ok_or_else(|| "プレビュー PNG data URL の形式が不正です".to_string())?;
+    let bytes = BASE64_STANDARD
+        .decode(encoded)
+        .map_err(|e| format!("プレビュー PNG Base64 デコードに失敗しました: {e}"))?;
+    image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+        .map_err(|e| format!("プレビュー PNG デコードに失敗しました: {e}"))
+}
+
+fn luma_norm(p: [u8; 3]) -> f32 {
+    (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
+}
+
+fn diff_to_rgba_overlay_png(
+    left: &DynamicImage,
+    right: &DynamicImage,
+) -> Result<(String, f32), String> {
+    let l_rgb = left.to_rgb8();
+    let r_raw = right.to_rgb8();
+    let (w, h) = l_rgb.dimensions();
+    let owned_r;
+    let r_rgb = if r_raw.dimensions() == (w, h) {
+        &r_raw
+    } else {
+        owned_r = resize(&r_raw, w, h, FilterType::Triangle);
+        &owned_r
+    };
+
+    let mut overlay = RgbaImage::new(w, h);
+    let mut changed = 0usize;
+    let total = (w as usize) * (h as usize);
+    for ((lp, rp), dst) in l_rgb.pixels().zip(r_rgb.pixels()).zip(overlay.pixels_mut()) {
+        let dl = luma_norm(rp.0) - luma_norm(lp.0);
+        if dl.abs() <= 0.025 {
+            *dst = Rgba([0, 0, 0, 0]);
+        } else {
+            changed += 1;
+            let alpha = ((dl.abs() * 3.5).clamp(0.25, 0.85) * 255.0).round() as u8;
+            if dl < 0.0 {
+                // Darkened ink (magenta).
+                *dst = Rgba([220, 20, 120, alpha]);
+            } else {
+                // Whitened paper (cyan).
+                *dst = Rgba([0, 165, 220, alpha]);
+            }
+        }
+    }
+    let ratio = if total == 0 {
+        0.0
+    } else {
+        changed as f32 / total as f32
+    };
+    Ok((
+        encode_png_data_url(&DynamicImage::ImageRgba8(overlay))?,
+        ratio,
     ))
 }
 
@@ -443,6 +530,15 @@ fn run_render_comparison(
         None
     };
 
+    let (diff_data_url, diff_changed_ratio) = if req.include_diff {
+        let l_img = decode_png_data_url(&left.data_url)?;
+        let r_img = decode_png_data_url(&right.data_url)?;
+        let (url, ratio) = diff_to_rgba_overlay_png(&l_img, &r_img)?;
+        (Some(url), Some(ratio))
+    } else {
+        (None, None)
+    };
+
     Ok(ComparePreviewResponse {
         page: req.page,
         width_pt: left_geom.width_pt,
@@ -450,6 +546,8 @@ fn run_render_comparison(
         left,
         right,
         mask_data_url,
+        diff_data_url,
+        diff_changed_ratio,
     })
 }
 
@@ -594,6 +692,7 @@ mod tests {
         GuiSideOptions {
             scale: scale.to_string(),
             method: method.to_string(),
+            strength: None,
             model_path: None,
             expected_sha256: None,
             region: region.to_string(),
@@ -720,6 +819,46 @@ mod tests {
     }
 
     #[test]
+    fn gui_side_options_support_classical_strength_presets_and_cache_keys() {
+        let mut mild = sample_side("1x", "classical", "text-first");
+        mild.strength = Some("mild".to_string());
+        let mut standard = sample_side("1x", "classical", "text-first");
+        standard.strength = Some("standard".to_string());
+        let mut crisp = sample_side("1x", "classical", "text-first");
+        crisp.strength = Some("crisp".to_string());
+        assert_ne!(mild.cache_method_key(), standard.cache_method_key());
+        assert_ne!(standard.cache_method_key(), crisp.cache_method_key());
+        assert!(mild.to_restore_options(None).is_ok());
+        assert!(standard.to_restore_options(None).is_ok());
+        assert!(crisp.to_restore_options(None).is_ok());
+
+        let mut bad = sample_side("1x", "classical", "text-first");
+        bad.strength = Some("ultra".to_string());
+        assert!(bad.to_restore_options(None).is_err());
+    }
+
+    #[test]
+    fn diff_overlay_reports_transparent_for_equal_and_highlights_changes() {
+        use image::{Rgb, RgbImage};
+        let a = DynamicImage::ImageRgb8(RgbImage::from_pixel(4, 2, Rgb([200, 200, 200])));
+        let (same_url, same_ratio) = diff_to_rgba_overlay_png(&a, &a).expect("same diff");
+        assert_eq!(same_ratio, 0.0);
+        let same_img = decode_png_data_url(&same_url).expect("decode").to_rgba8();
+        assert!(same_img.pixels().all(|p| p.0[3] == 0));
+
+        let mut b_buf = RgbImage::from_pixel(4, 2, Rgb([200, 200, 200]));
+        b_buf.put_pixel(0, 0, Rgb([60, 60, 60])); // darkened -> magenta
+        b_buf.put_pixel(1, 0, Rgb([250, 250, 250])); // whitened -> cyan
+        let b = DynamicImage::ImageRgb8(b_buf);
+        let (diff_url, ratio) = diff_to_rgba_overlay_png(&a, &b).expect("changed diff");
+        assert!((ratio - 0.25).abs() < 1e-6);
+        let diff_img = decode_png_data_url(&diff_url).expect("decode").to_rgba8();
+        assert!(diff_img.get_pixel(0, 0).0[0] > 180 && diff_img.get_pixel(0, 0).0[3] > 0);
+        assert!(diff_img.get_pixel(1, 0).0[2] > 180 && diff_img.get_pixel(1, 0).0[3] > 0);
+        assert_eq!(diff_img.get_pixel(2, 0).0[3], 0);
+    }
+
+    #[test]
     fn ipc_json_contract_matches_frontend_keys() {
         let dir = tempfile::tempdir().expect("tempdir");
         let pdf_path = dir.path().join("exam.pdf");
@@ -740,6 +879,7 @@ mod tests {
                 left: sample_side("1x", "original", "text-first"),
                 right: sample_side("2x", "classical", "text-first"),
                 include_mask: true,
+                include_diff: true,
             },
         )
         .expect("render comparison");
@@ -747,6 +887,8 @@ mod tests {
         assert!(preview_json.get("widthPt").is_some());
         assert!(preview_json.get("heightPt").is_some());
         assert!(preview_json.get("maskDataUrl").is_some());
+        assert!(preview_json.get("diffDataUrl").is_some());
+        assert!(preview_json.get("diffChangedRatio").is_some());
 
         let opts = sample_side("2x", "classical", "text-first")
             .to_restore_options(None)
@@ -812,6 +954,7 @@ mod tests {
             left: sample_side("1x", "original", "text-first"),
             right: sample_side("2x", "classical", "text-first"),
             include_mask: true,
+            include_diff: false,
         };
         let first = run_render_comparison(&state, req.clone()).expect("first preview");
         assert!((first.width_pt - 595.28).abs() < 0.5);
