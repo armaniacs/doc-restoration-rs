@@ -21,6 +21,9 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--out", type=Path, required=True)
     g.add_argument("--fonts-dir", type=Path, required=True)
     g.add_argument("--font", default="biz-udpgothic-regular")
+    g.add_argument("--fonts", help="comma-separated font ids to alternate across pages (overrides --font)")
+    g.add_argument("--scale", type=int, choices=(1, 2), default=1,
+                   help="2 also saves exact 2x2 area-averaged degraded_lr_png for 2x SR training")
     g.add_argument("--seed", type=int, default=0)
     for split, n in generate.DEFAULT_COUNTS.items():
         g.add_argument(f"--{split}", type=int, default=n, help=f"pages in the {split} split")
@@ -39,6 +42,8 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument("--split", choices=("train", "val", "test"), default="val")
     r.add_argument("--tile", type=int, default=256)
     r.add_argument("--overlap", type=int, default=16)
+    r.add_argument("--scale", type=int, choices=(1, 2), default=1)
+    r.add_argument("--input-key", choices=("degraded_png", "degraded_lr_png"), default=None)
     r.add_argument("--unseal-test", action="store_true")
 
     e = sub.add_parser("evaluate", help="score restoration methods on a dataset split")
@@ -96,7 +101,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_evaluate(args)
         if args.command == "restore":
             summary = infer.restore_dataset(args.dataset, args.split, args.onnx, args.harness, args.out,
-                                            args.tile, args.overlap, args.unseal_test)
+                                            args.tile, args.overlap, args.unseal_test,
+                                            scale=args.scale, input_key=args.input_key)
             print(f"restored {len(summary['pages'])} pages to {args.out}")
             return 0
         if args.command == "fetch-fonts":
@@ -104,8 +110,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"fetched {path}")
             return 0
         if args.command == "generate":
+            font_ids = tuple(x.strip() for x in args.fonts.split(",") if x.strip()) if args.fonts else None
             spec = generate.GenerationSpec(
-                out_dir=args.out, fonts_dir=args.fonts_dir, font_id=args.font, base_seed=args.seed,
+                out_dir=args.out, fonts_dir=args.fonts_dir, font_id=args.font, font_ids=font_ids,
+                scale=args.scale, base_seed=args.seed,
                 counts=((("train", args.train)), ("val", args.val), ("test", args.test)),
                 size_px=tuple(args.size), dpi=args.dpi, sinc=not args.no_sinc)
             print(generate.generate(spec))

@@ -68,22 +68,29 @@ def _ramp(length: int, overlap: int, first: bool, last: bool) -> np.ndarray:
 
 
 def merge(tiles: np.ndarray, corners: list[tuple[int, int]], height: int, width: int,
-          overlap: int) -> np.ndarray:
-    """Blend an Nx3xTxT batch back into an HxWx3 float32 page."""
+          overlap: int, scale: int = 1) -> np.ndarray:
+    """Blend an Nx3x(T*scale)x(T*scale) batch back into an (H*scale)x(W*scale)x3 float32 page."""
+    if scale not in (1, 2):
+        raise TilingError(f"unsupported scale {scale!r}; expected 1 or 2")
     if tiles.ndim != 4 or tiles.shape[0] != len(corners):
         raise TilingError("tile batch does not match the tile plan")
     if not np.isfinite(tiles).all():
         raise TilingError("model output contains non-finite values")
-    tile = tiles.shape[2]
-    ph, pw = max(height, tile), max(width, tile)
+    out_tile = tiles.shape[2]
+    if out_tile % scale:
+        raise TilingError("output tile dimension is not divisible by scale")
+    in_tile = out_tile // scale
+    scaled_overlap = overlap * scale
+    ph, pw = max(height, in_tile) * scale, max(width, in_tile) * scale
     acc = np.zeros((ph, pw, 3), dtype=np.float64)
     weight = np.zeros((ph, pw, 1), dtype=np.float64)
     ys = sorted({y for y, _ in corners})
     xs = sorted({x for _, x in corners})
     for t, (y, x) in zip(tiles, corners):
-        wy = _ramp(tile, overlap, y == ys[0], y == ys[-1])
-        wx = _ramp(tile, overlap, x == xs[0], x == xs[-1])
+        wy = _ramp(out_tile, scaled_overlap, y == ys[0], y == ys[-1])
+        wx = _ramp(out_tile, scaled_overlap, x == xs[0], x == xs[-1])
         w2 = (wy[:, None] * wx[None, :])[..., None]
-        acc[y:y + tile, x:x + tile] += t.transpose(1, 2, 0) * w2
-        weight[y:y + tile, x:x + tile] += w2
-    return (acc / weight)[:height, :width].astype(np.float32)
+        oy, ox = y * scale, x * scale
+        acc[oy:oy + out_tile, ox:ox + out_tile] += t.transpose(1, 2, 0) * w2
+        weight[oy:oy + out_tile, ox:ox + out_tile] += w2
+    return (acc / weight)[:height * scale, :width * scale].astype(np.float32)

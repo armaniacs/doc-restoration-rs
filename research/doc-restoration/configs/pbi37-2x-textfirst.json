@@ -1,0 +1,30 @@
+{
+  "seed": 37,
+  "model": {
+    "width": 20,
+    "blocks": [1, 1, 2],
+    "expansion": 2,
+    "scale": 2,
+    "aux_mask_head": false
+  },
+  "patch": 64,
+  "batch": 16,
+  "steps": 1800,
+  "lr": 0.002,
+  "weight_decay": 0.0001,
+  "ink_weight": 6.0,
+  "ink_dilate": 1,
+  "ssim_weight": 0.2,
+  "grad_weight": 0.5,
+  "stroke_weight": 0.15,
+  "protect_weight": 1.5,
+  "ink_patch_prob": 0.75,
+  "val_every": 150,
+  "val_patches": 32,
+  "device": "auto",
+  "augment": {
+    "prob": 0.6,
+    "illumination_max": 0.22,
+    "noise_sigma_max": 12.0
+  }
+}

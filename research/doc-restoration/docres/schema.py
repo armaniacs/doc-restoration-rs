@@ -281,6 +281,8 @@ def _files(value: Any, path: str) -> None:
         "degraded_png": entry,
         "degraded_pdf": entry,
         "protection_mask_png": entry,
+    }, {
+        "degraded_lr_png": entry,
     })
 
 

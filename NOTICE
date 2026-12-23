@@ -23,5 +23,17 @@ manifest.
 
 == Third-Party Attributions ==
 
-Third-party dependencies, fonts, and datasets used by the research or released
-artifacts will be recorded here with their licenses and provenance when added.
+The following fonts are NOT bundled in this repository or published crate;
+research scripts fetch them explicitly via `docres fetch-fonts` from a pinned
+google/fonts commit (`6ce172f74aa355ea43eb964fa4a91570a4d3064d`) and verify
+SHA-256 digests before synthetic dataset generation:
+
+- BIZ UDPGothic Regular (`BIZUDPGothic-Regular.ttf`)
+  License: SIL Open Font License 1.1 (OFL-1.1)
+  SHA-256: 258d7156c165f2ff774b6efee637c22c3b950de0d8a10e501137061bc8085d01
+  Source: https://github.com/google/fonts/tree/6ce172f74aa355ea43eb964fa4a91570a4d3064d/ofl/bizudpgothic
+
+- BIZ UDPMincho Regular (`BIZUDPMincho-Regular.ttf`)
+  License: SIL Open Font License 1.1 (OFL-1.1)
+  SHA-256: dbcea04578ac1e9d3484525e870ce491bd04361768f4d2ba4b827d96e20f891d
+  Source: https://github.com/google/fonts/tree/6ce172f74aa355ea43eb964fa4a91570a4d3064d/ofl/bizudpmincho
