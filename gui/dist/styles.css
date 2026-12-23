@@ -85,6 +85,106 @@ body {
   font-weight: 500;
 }
 
+.icon-btn {
+  padding: 2px 7px;
+  line-height: 1.2;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.file-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.file-bar-add,
+.file-bar-clear {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 3px 8px;
+}
+
+.file-bar-clear {
+  color: var(--muted);
+}
+
+.file-bar-clear:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.file-tabs {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  padding-bottom: 1px;
+}
+
+.file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  max-width: 280px;
+}
+
+.file-tab:hover {
+  border-color: var(--accent);
+}
+
+.file-tab.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+
+.file-tab-name {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-tab-pages {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-tab-close {
+  border: none;
+  background: transparent;
+  padding: 0 4px;
+  line-height: 1.2;
+  font-size: 13px;
+  color: var(--muted);
+  border-radius: 4px;
+}
+
+.file-tab-close:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
 .version-badge {
   font-size: 11px;
   color: var(--muted);

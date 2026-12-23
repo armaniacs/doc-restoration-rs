@@ -12,6 +12,7 @@
       <div class="toolbar-group">
         <button id="btn-open" class="primary" type="button">開く</button>
         <span id="file-label" class="file-label">未選択</span>
+        <button id="btn-remove-file" class="icon-btn" type="button" title="現在のファイルを一覧から削除" aria-label="現在のファイルを一覧から削除" disabled>×</button>
       </div>
 
       <div class="toolbar-group">
@@ -39,10 +40,16 @@
       <span id="app-version" class="version-badge">v-</span>
     </header>
 
+    <div id="file-bar" class="file-bar" hidden>
+      <button id="btn-add-file" class="file-bar-add" type="button">+ 追加</button>
+      <div id="file-tabs" class="file-tabs" role="tablist" aria-label="開いているファイル"></div>
+      <button id="btn-clear-files" class="file-bar-clear" type="button">すべて閉じる</button>
+    </div>
+
     <main class="workbench">
       <section class="stage" id="stage">
         <div id="dropzone" class="dropzone">
-          <strong>PDF / JPEG / PNG をここへドロップ</strong>
+          <strong>PDF / JPEG / PNG をここへドロップ（複数ファイル対応）</strong>
           <span>または左上の「開く」ボタンから選択してください。</span>
           <span>処理はすべてローカル端末内で完結します。</span>
         </div>
