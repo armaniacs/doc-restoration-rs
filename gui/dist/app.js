@@ -59,6 +59,7 @@ function collectSideOptions(prefix) {
     scale: el(`${prefix}-scale`).value,
     method,
     strength: el(`${prefix}-strength`).value,
+    despeckle: el(`${prefix}-despeckle`).checked,
     modelPath: method === "onnx" ? modelPath : null,
     expectedSha256: null,
     region: el(`${prefix}-region`).value,
@@ -94,6 +95,8 @@ function syncModelRows() {
   el("right-model-row").hidden = el("right-method").value !== "onnx";
   el("left-strength-row").hidden = el("left-method").value !== "classical";
   el("right-strength-row").hidden = el("right-method").value !== "classical";
+  el("left-despeckle-row").hidden = el("left-method").value !== "classical";
+  el("right-despeckle-row").hidden = el("right-method").value !== "classical";
 }
 
 function updateModeButtons() {
@@ -682,10 +685,12 @@ async function init() {
     "left-scale",
     "left-region",
     "left-strength",
+    "left-despeckle",
     "right-method",
     "right-scale",
     "right-region",
     "right-strength",
+    "right-despeckle",
     "opt-dpi",
     "opt-quality",
   ]) {

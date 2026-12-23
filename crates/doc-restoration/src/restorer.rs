@@ -1,10 +1,14 @@
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use image::{DynamicImage, GrayImage, RgbImage};
 use rayon::prelude::*;
 
-use crate::classical::{restore_classical_1x, restore_classical_2x, upscale_original_2x};
+use crate::classical::{
+    despeckle_isolated_paper_specks, restore_classical_1x, restore_classical_2x,
+    upscale_original_2x,
+};
 use crate::error::RestorationError;
 use crate::mask::{estimate_text_mask, feather_blend};
 use crate::onnx::PlanCache;
@@ -76,19 +80,26 @@ impl Restorer {
             ccfg.validate()?;
         }
 
+        let working_rgb: Cow<'_, RgbImage> = match &req.method {
+            RestorationMethod::Classical(ccfg) if ccfg.despeckle_max_area > 0 => Cow::Owned(
+                despeckle_isolated_paper_specks(&rgb, ccfg.despeckle_max_area),
+            ),
+            _ => Cow::Borrowed(&rgb),
+        };
+
         let (mask_opt, mask_stats) = match &req.region {
             RegionPolicy::FullPage => (None, None),
             RegionPolicy::TextPrioritized(tcfg) => {
                 tcfg.validate()?;
-                let (mask, stats) = estimate_text_mask(&rgb, tcfg);
+                let (mask, stats) = estimate_text_mask(&working_rgb, tcfg);
                 (Some(mask), Some(stats))
             }
             RegionPolicy::CustomMask(mask) => {
-                if mask.dimensions() != rgb.dimensions() {
+                if mask.dimensions() != working_rgb.dimensions() {
                     return Err(RestorationError::InvalidInput(format!(
                         "custom mask dimensions {:?} do not match image {:?}",
                         mask.dimensions(),
-                        rgb.dimensions()
+                        working_rgb.dimensions()
                     )));
                 }
                 let stats = summarize_mask(mask);
@@ -105,8 +116,8 @@ impl Restorer {
         };
 
         let bg = match req.scale {
-            ScaleMode::X1 => rgb.clone(),
-            ScaleMode::X2 => upscale_original_2x(&rgb),
+            ScaleMode::X1 => working_rgb.as_ref().clone(),
+            ScaleMode::X2 => upscale_original_2x(&working_rgb),
         };
 
         let output = if fallback_triggered || matches!(req.method, RestorationMethod::Original) {
@@ -115,11 +126,12 @@ impl Restorer {
             let text_path = match &req.method {
                 RestorationMethod::Original => unreachable!(),
                 RestorationMethod::Classical(ccfg) => match req.scale {
-                    ScaleMode::X1 => restore_classical_1x(&rgb, ccfg),
-                    ScaleMode::X2 => restore_classical_2x(&rgb, ccfg),
+                    ScaleMode::X1 => restore_classical_1x(&working_rgb, ccfg),
+                    ScaleMode::X2 => restore_classical_2x(&working_rgb, ccfg),
                 },
                 RestorationMethod::OnnxModel(spec) => {
-                    self.cache.run_tiled(&rgb, spec, self.cfg.use_plan_cache)?
+                    self.cache
+                        .run_tiled(&working_rgb, spec, self.cfg.use_plan_cache)?
                 }
             };
             match mask_opt {

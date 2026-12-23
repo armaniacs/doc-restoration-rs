@@ -107,6 +107,8 @@ enum Commands {
         region: CliRegion,
         #[arg(long, value_enum, default_value = "standard")]
         strength: CliStrength,
+        #[arg(long = "no-despeckle")]
+        no_despeckle: bool,
         #[arg(long)]
         pages: Option<String>,
         #[arg(long, default_value_t = 150.0)]
@@ -128,6 +130,8 @@ enum Commands {
         region: CliRegion,
         #[arg(long, value_enum, default_value = "standard")]
         strength: CliStrength,
+        #[arg(long = "no-despeckle")]
+        no_despeckle: bool,
         #[arg(long = "tile-size", default_value_t = 256)]
         tile_size: usize,
         #[arg(long, default_value_t = 16)]
@@ -183,6 +187,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             overlap,
             region,
             strength,
+            no_despeckle,
             pages,
             dpi,
             jpeg_quality,
@@ -204,11 +209,15 @@ fn run(cli: Cli) -> Result<(), AppError> {
                     }
                 }
             };
+            let mut classical = ClassicalConfig::from_preset(strength.into());
+            if no_despeckle {
+                classical.despeckle_max_area = 0;
+            }
             let opts = RestoreOptions {
                 scale: scale.into(),
                 method: method_choice,
                 region: region.into(),
-                classical: ClassicalConfig::from_preset(strength.into()),
+                classical,
                 dpi,
                 jpeg_quality,
                 pages,
@@ -238,16 +247,21 @@ fn run(cli: Cli) -> Result<(), AppError> {
             scale,
             region,
             strength,
+            no_despeckle,
             tile_size,
             overlap,
             pages,
             dpi,
         } => {
             let parsed_methods = parse_compare_methods(&methods, tile_size, overlap)?;
+            let mut classical = ClassicalConfig::from_preset(strength.into());
+            if no_despeckle {
+                classical.despeckle_max_area = 0;
+            }
             let opts = RestoreOptions {
                 scale: scale.into(),
                 region: region.into(),
-                classical: ClassicalConfig::from_preset(strength.into()),
+                classical,
                 dpi,
                 pages,
                 ..RestoreOptions::default()

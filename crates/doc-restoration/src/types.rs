@@ -37,6 +37,10 @@ pub enum ClassicalPreset {
     Crisp,
 }
 
+fn default_despeckle_max_area() -> usize {
+    9
+}
+
 /// Parameters for print-like deterministic classical restoration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassicalConfig {
@@ -50,6 +54,9 @@ pub struct ClassicalConfig {
     pub noise_deadzone: f32,
     /// Local radius for paper background estimation (`1..=64`).
     pub blur_radius: usize,
+    /// Maximum pixel area of isolated margin specks to remove (`0..=64`, `0` disables).
+    #[serde(default = "default_despeckle_max_area")]
+    pub despeckle_max_area: usize,
 }
 
 impl ClassicalConfig {
@@ -62,6 +69,7 @@ impl ClassicalConfig {
                 sharpen_amount: 0.80,
                 noise_deadzone: 0.025,
                 blur_radius: 12,
+                despeckle_max_area: 4,
             },
             ClassicalPreset::Standard => Self {
                 whiten_strength: 0.70,
@@ -69,6 +77,7 @@ impl ClassicalConfig {
                 sharpen_amount: 1.35,
                 noise_deadzone: 0.015,
                 blur_radius: 12,
+                despeckle_max_area: 9,
             },
             ClassicalPreset::Crisp => Self {
                 whiten_strength: 0.88,
@@ -76,6 +85,7 @@ impl ClassicalConfig {
                 sharpen_amount: 1.90,
                 noise_deadzone: 0.010,
                 blur_radius: 14,
+                despeckle_max_area: 16,
             },
         }
     }
@@ -97,6 +107,12 @@ impl ClassicalConfig {
             return Err(RestorationError::InvalidInput(format!(
                 "blur_radius must be in 1..=64, got {}",
                 self.blur_radius
+            )));
+        }
+        if self.despeckle_max_area > 64 {
+            return Err(RestorationError::InvalidInput(format!(
+                "despeckle_max_area must be in 0..=64, got {}",
+                self.despeckle_max_area
             )));
         }
         Ok(())
@@ -350,6 +366,12 @@ mod tests {
 
         let cfg = ClassicalConfig {
             blur_radius: 0,
+            ..ClassicalConfig::default()
+        };
+        assert!(cfg.validate().is_err());
+
+        let cfg = ClassicalConfig {
+            despeckle_max_area: 65,
             ..ClassicalConfig::default()
         };
         assert!(cfg.validate().is_err());

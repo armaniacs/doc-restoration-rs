@@ -367,3 +367,85 @@ fn bdd_errors_on_pixel_limit_and_missing_model_and_supports_send_sync_batch() {
     assert!(results.iter().all(Result::is_ok));
     assert_eq!(done.load(Ordering::Relaxed), 3);
 }
+
+#[test]
+fn bdd_classical_despeckle_removes_margin_specks_and_preserves_punctuation() {
+    let mut img = RgbImage::from_pixel(128, 80, Rgb([242, 240, 236]));
+    // Isolated margin speck (2x2).
+    for y in 12..14 {
+        for x in 12..14 {
+            img.put_pixel(x, y, Rgb([85, 85, 85]));
+        }
+    }
+    // Text-like strokes.
+    for x in (48..84).step_by(8) {
+        for y in 24..44 {
+            img.put_pixel(x, y, Rgb([55, 55, 55]));
+            img.put_pixel(x + 1, y, Rgb([55, 55, 55]));
+        }
+    }
+    // Nearby 2x2 punctuation dot 4 px right of last stroke.
+    for y in 40..42 {
+        for x in 86..88 {
+            img.put_pixel(x, y, Rgb([55, 55, 55]));
+        }
+    }
+    // Saturated graphic patch.
+    for y in 48..72 {
+        for x in 96..120 {
+            img.put_pixel(x, y, Rgb([195, 75, 45]));
+        }
+    }
+    let page = DynamicImage::ImageRgb8(img);
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+
+    for scale in [ScaleMode::X1, ScaleMode::X2] {
+        let f = scale.factor() as u32;
+        let out = restorer
+            .restore_image(
+                &page,
+                &RestoreRequest {
+                    scale,
+                    method: RestorationMethod::Classical(ClassicalConfig::default()),
+                    region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+                },
+            )
+            .unwrap()
+            .image
+            .to_rgb8();
+        assert!(
+            out.get_pixel(12 * f, 12 * f)[0] >= 230,
+            "margin speck must be removed at {scale:?}"
+        );
+        assert!(
+            out.get_pixel(86 * f, 40 * f)[0] < 90,
+            "nearby punctuation must remain dark at {scale:?}"
+        );
+        assert_eq!(
+            out.get_pixel(108 * f, 60 * f).0,
+            [195, 75, 45],
+            "photo interior must remain protected at {scale:?}"
+        );
+    }
+
+    let raw_cfg = ClassicalConfig {
+        despeckle_max_area: 0,
+        ..ClassicalConfig::default()
+    };
+    let raw_out = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest {
+                scale: ScaleMode::X1,
+                method: RestorationMethod::Classical(raw_cfg),
+                region: RegionPolicy::FullPage,
+            },
+        )
+        .unwrap()
+        .image
+        .to_rgb8();
+    assert!(
+        raw_out.get_pixel(12, 12)[0] < 90,
+        "speck must remain when despeckle_max_area == 0"
+    );
+}

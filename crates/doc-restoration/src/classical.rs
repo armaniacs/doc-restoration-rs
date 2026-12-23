@@ -17,6 +17,235 @@ pub(crate) fn rgb_luma(p: [u8; 3]) -> f32 {
     (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
 }
 
+/// Computes HSV-style saturation in `0.0..=1.0`.
+#[inline]
+pub(crate) fn rgb_saturation(p: [u8; 3]) -> f32 {
+    let max_c = p[0].max(p[1]).max(p[2]);
+    let min_c = p[0].min(p[1]).min(p[2]);
+    if max_c == 0 {
+        0.0
+    } else {
+        f32::from(max_c - min_c) / f32::from(max_c)
+    }
+}
+
+struct SmallComponent {
+    pixels: Vec<usize>,
+    min_x: usize,
+    max_x: usize,
+    min_y: usize,
+    max_y: usize,
+}
+
+fn label_components(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+    max_area: usize,
+) -> (Vec<f32>, Vec<SmallComponent>) {
+    let total = width * height;
+    let mut visited = vec![0u8; total];
+    let mut major_mask = vec![0.0f32; total];
+    let mut small = Vec::new();
+    let mut queue = Vec::new();
+
+    for start in 0..total {
+        if mask[start] == 0 || visited[start] != 0 {
+            continue;
+        }
+        visited[start] = 1;
+        queue.clear();
+        queue.push(start);
+        let mut head = 0usize;
+        let sx = start % width;
+        let sy = start / width;
+        let mut min_x = sx;
+        let mut max_x = sx;
+        let mut min_y = sy;
+        let mut max_y = sy;
+
+        while head < queue.len() {
+            let cur = queue[head];
+            head += 1;
+            let cx = cur % width;
+            let cy = cur / width;
+            min_x = min_x.min(cx);
+            max_x = max_x.max(cx);
+            min_y = min_y.min(cy);
+            max_y = max_y.max(cy);
+
+            let y0 = cy.saturating_sub(1);
+            let y1 = (cy + 1).min(height - 1);
+            let x0 = cx.saturating_sub(1);
+            let x1 = (cx + 1).min(width - 1);
+            for ny in y0..=y1 {
+                let row = ny * width;
+                for nx in x0..=x1 {
+                    let next = row + nx;
+                    if mask[next] != 0 && visited[next] == 0 {
+                        visited[next] = 1;
+                        queue.push(next);
+                    }
+                }
+            }
+        }
+
+        if queue.len() > max_area {
+            for &idx in &queue {
+                major_mask[idx] = 1.0;
+            }
+        } else {
+            small.push(SmallComponent {
+                pixels: queue.clone(),
+                min_x,
+                max_x,
+                min_y,
+                max_y,
+            });
+        }
+    }
+
+    (major_mask, small)
+}
+
+/// Removes isolated tiny dark achromatic components surrounded by bright neutral paper,
+/// preserving real text strokes, nearby punctuation/dakuten, and photos/halftones.
+pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -> RgbImage {
+    let (w_u32, h_u32) = img.dimensions();
+    let (w, h) = (w_u32 as usize, h_u32 as usize);
+    if max_area == 0 || w < 8 || h < 8 {
+        return img.clone();
+    }
+
+    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+    let paper_bg = estimate_paper_bg_f32(&lumas, w, h, 12);
+    let total = w * h;
+    let mut cand = vec![0u8; total];
+    for (idx, px) in img.pixels().enumerate() {
+        if (paper_bg[idx] - lumas[idx]) >= 0.045 && rgb_saturation(px.0) <= 0.18 {
+            cand[idx] = 1;
+        }
+    }
+
+    let (major_mask, small) = label_components(&cand, w, h, max_area);
+    if small.is_empty() {
+        return img.clone();
+    }
+
+    let near_major = dilate_max_f32(&major_mask, w, h, 10);
+    let max_dim = (max_area as f32).sqrt().ceil() as usize + 3;
+    let mut out = img.clone();
+    let mut comp_stamp = vec![0u32; total];
+    let mut ring_stamp = vec![0u32; total];
+    let mut stamp = 0u32;
+    let mut ring_pixels = Vec::new();
+
+    for comp in &small {
+        let area = comp.pixels.len();
+        let bbox_w = comp.max_x - comp.min_x + 1;
+        let bbox_h = comp.max_y - comp.min_y + 1;
+        if bbox_w > max_dim || bbox_h > max_dim {
+            continue;
+        }
+        // Protect punctuation, dakuten, decimal points, and thin ruby near major ink.
+        if area >= 3 && comp.pixels.iter().any(|&idx| near_major[idx] > 0.0) {
+            continue;
+        }
+
+        stamp = stamp.wrapping_add(1);
+        for &idx in &comp.pixels {
+            comp_stamp[idx] = stamp;
+        }
+        ring_pixels.clear();
+
+        let mut sum_luma = 0.0f32;
+        let mut min_luma = 1.0f32;
+        let mut max_sat = 0.0f32;
+        let mut sum_r = 0u32;
+        let mut sum_g = 0u32;
+        let mut sum_b = 0u32;
+
+        for &idx in &comp.pixels {
+            let cx = idx % w;
+            let cy = idx / w;
+            let y0 = cy.saturating_sub(1);
+            let y1 = (cy + 1).min(h - 1);
+            let x0 = cx.saturating_sub(1);
+            let x1 = (cx + 1).min(w - 1);
+            for ny in y0..=y1 {
+                let row = ny * w;
+                for nx in x0..=x1 {
+                    let nidx = row + nx;
+                    if comp_stamp[nidx] == stamp || ring_stamp[nidx] == stamp {
+                        continue;
+                    }
+                    ring_stamp[nidx] = stamp;
+                    ring_pixels.push(nidx);
+                    let p = img.get_pixel(nx as u32, ny as u32).0;
+                    let l = lumas[nidx];
+                    sum_luma += l;
+                    min_luma = min_luma.min(l);
+                    max_sat = max_sat.max(rgb_saturation(p));
+                    sum_r += u32::from(p[0]);
+                    sum_g += u32::from(p[1]);
+                    sum_b += u32::from(p[2]);
+                }
+            }
+        }
+
+        if ring_pixels.is_empty() {
+            continue;
+        }
+        let ring_count = ring_pixels.len() as f32;
+        let mean_luma = sum_luma / ring_count;
+        if mean_luma < 0.80 || min_luma < 0.65 || max_sat > 0.18 {
+            continue;
+        }
+
+        let n = ring_pixels.len() as u32;
+        let fill = Rgb([
+            ((sum_r + n / 2) / n) as u8,
+            ((sum_g + n / 2) / n) as u8,
+            ((sum_b + n / 2) / n) as u8,
+        ]);
+        for &idx in &comp.pixels {
+            let x = (idx % w) as u32;
+            let y = (idx / w) as u32;
+            out.put_pixel(x, y, fill);
+        }
+    }
+
+    out
+}
+
+/// Filters isolated tiny components from a binary `f32` mask when no major component lies nearby.
+pub(crate) fn filter_isolated_binary_specks(
+    binary: &[f32],
+    width: usize,
+    height: usize,
+    max_area: usize,
+    protect_radius: usize,
+) -> Vec<f32> {
+    if max_area == 0 || width == 0 || height == 0 {
+        return binary.to_vec();
+    }
+    let mask: Vec<u8> = binary.iter().map(|&v| u8::from(v > 0.0)).collect();
+    let (major_mask, small) = label_components(&mask, width, height, max_area);
+    if small.is_empty() {
+        return binary.to_vec();
+    }
+    let near_major = dilate_max_f32(&major_mask, width, height, protect_radius);
+    let mut out = binary.to_vec();
+    for comp in &small {
+        if comp.pixels.iter().all(|&idx| near_major[idx] == 0.0) {
+            for &idx in &comp.pixels {
+                out[idx] = 0.0;
+            }
+        }
+    }
+    out
+}
+
 /// Separable box blur over a single-channel `f32` plane stored in row-major order.
 pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     if radius == 0 || width == 0 || height == 0 {
@@ -341,6 +570,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn despeckle_removes_isolated_margin_specks_and_preserves_text_and_punctuation() {
+        let mut img = RgbImage::from_pixel(120, 80, Rgb([244, 244, 240]));
+        // Isolated 1x1 and 3x3 dark specks in clean white margin.
+        img.put_pixel(10, 10, Rgb([90, 90, 90]));
+        for y in 18..21 {
+            for x in 20..23 {
+                img.put_pixel(x, y, Rgb([85, 85, 85]));
+            }
+        }
+        // Real stroke glyph (area > 9).
+        for y in 36..56 {
+            for x in 50..53 {
+                img.put_pixel(x, y, Rgb([50, 50, 50]));
+            }
+        }
+        // Tiny 2x2 punctuation dot 5 px beside the glyph (must be preserved).
+        for y in 52..54 {
+            for x in 58..60 {
+                img.put_pixel(x, y, Rgb([50, 50, 50]));
+            }
+        }
+        // Dark dot inside a saturated photo patch (must be preserved).
+        for y in 40..70 {
+            for x in 80..112 {
+                img.put_pixel(x, y, Rgb([190, 120, 55]));
+            }
+        }
+        img.put_pixel(95, 55, Rgb([40, 30, 20]));
+
+        let out = despeckle_isolated_paper_specks(&img, 9);
+        assert!(out.get_pixel(10, 10)[0] >= 230, "1x1 speck must be removed");
+        assert!(out.get_pixel(21, 19)[0] >= 230, "3x3 speck must be removed");
+        assert_eq!(out.get_pixel(51, 45).0, [50, 50, 50], "glyph preserved");
+        assert_eq!(
+            out.get_pixel(58, 52).0,
+            [50, 50, 50],
+            "punctuation preserved"
+        );
+        assert_eq!(out.get_pixel(95, 55).0, [40, 30, 20], "photo dot preserved");
+    }
+
+    #[test]
+    fn despeckle_disabled_when_max_area_is_zero() {
+        let mut img = RgbImage::from_pixel(40, 40, Rgb([244, 244, 240]));
+        img.put_pixel(15, 15, Rgb([80, 80, 80]));
+        let out = despeckle_isolated_paper_specks(&img, 0);
+        assert_eq!(out.get_pixel(15, 15).0, [80, 80, 80]);
     }
 
     #[test]

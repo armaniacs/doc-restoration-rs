@@ -465,6 +465,12 @@ button.active {
   background: var(--bg);
 }
 
+.field input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .model-row {
   display: flex;
   gap: 4px;
