@@ -1,65 +1,68 @@
-# v0.1.0 リリースチェックリスト（オーナー手動手順）
+# リリースチェックリスト（`make` 一発化）
 
-本リポジトリのエージェント作業は、`cargo package --locked` および `cargo publish --dry-run --locked` の検証完了までで停止しています。以下の公開操作は **オーナー確認のうえ手動で実行** してください。
+`scripts/release.sh` と `Makefile` により、事前検査・パッケージ監査・タグ作成/push・GitHub Release 作成/アセットアップロード・crates.io publish を **1 コマンド** で冪等に実行できます。
 
-## 1. 事前確認
+`v0.1.0` は 2026-12-24 に crates.io（`doc-restoration = "=0.1.0"`）および GitHub Release `v0.1.0`（モデル 3 本 + `SHA256SUMS.txt`）へ公開済みです。
 
-- `main` ブランチが最新かつ CI（Linux / macOS / Windows）が全緑であること
-- crates.io でクレート名 `doc-restoration` の空き・所有権を確認すること
-  ```sh
-  cargo search doc-restoration --limit 5
-  ```
-- ローカルにステージング済みのモデル資産のチェックサムを再確認すること
-  ```sh
-  cd /tmp/docres-pbi37c/release-assets
-  shasum -a 256 -c SHA256SUMS.txt
-  ```
-  期待ファイル:
+## 1. 標準手順（今後のリリース）
+
+### モデル更新を伴うリリース
+
+```sh
+# 1. ドライラン検証（タグ・Release・crates.io を変更しない）
+make release-check ASSETS_DIR=/path/to/release-assets
+
+# 2. 本番リリース（事前検査 -> タグ -> GitHub Release -> crates.io publish）
+make release ASSETS_DIR=/path/to/release-assets
+```
+
+### クレートのみのパッチリリース（モデル更新なし）
+
+```sh
+make release-check
+make release
+```
+
+### パッケージ内容監査のみ
+
+```sh
+make package-check
+```
+
+## 2. 主なオプション（Make 変数）
+
+| 変数 | 説明 |
+| --- | --- |
+| `ASSETS_DIR` | `crates/doc-restoration/manifest.json` に記載の ONNX モデル配置ディレクトリ（サイズ・SHA-256 検証、`SHA256SUMS.txt` 自動生成） |
+| `RELEASE_NOTES` | GitHub Release の説明文（未指定時は `--generate-notes`） |
+| `SKIP_GH=1` | GitHub Release 作成・アップロード・検証をスキップ |
+| `SKIP_CRATES=1` | crates.io チェック・publish をスキップ |
+| `ALLOW_BRANCH=1` | `main` 以外での実行を許可（PR ブランチでのドライラン検証用） |
+| `ALLOW_DIRTY=1` | 未コミット変更ありでの実行を許可（`make release-check` 専用） |
+
+## 3. リリーススクリプトの安全ガード・冪等性
+
+- 実行前に `cargo fmt --check`・`cargo clippy --all-targets -- -D warnings`・`cargo test`・`cargo test --doc`・CP932 文書検査・`cargo package --list --locked`（重み/評価データ非同梱・法的ファイル/マニフェスト同梱）・`cargo package --locked`・`cargo publish --dry-run --locked` を必須化します。
+- 本番 `make release` ではクリーンな `main` かつ `HEAD == origin/main` を要求します。
+- 既存タグ（`HEAD` と同一コミット確認）、既存 GitHub Release アセット（不足分のみアップロード）、crates.io 公開済みバージョンはすべてスキップされるため、途中失敗後の再実行が安全です。
+- 公開後検証は `gh release view` / `gh release download` を使用するため、`PRIVATE` リポジトリでも動作します。
+
+## 4. `v0.1.0` 公開状況と注意点
+
+- crates.io: `doc-restoration = "0.1.0"`（公開済み、2026-12-23T22:45:20Z）
+- GitHub Release: `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.1.0`
   - `doc-restoration-1x-auxmask-v0.1.0.onnx` (`725538` B)
   - `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` (`567351` B)
   - `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` (`567379` B)
-  - `SHA256SUMS.txt`
+  - `SHA256SUMS.txt` (`329` B)
+- **注意**: 現時点で GitHub リポジトリ `armaniacs/doc-restoration-rs` の可視性は `PRIVATE` です。認証なしの `curl` で GitHub Release アセット URL からダウンロードするには、オーナー判断でリポジトリを `PUBLIC` 化する必要があります（`gh` 認証経由の取得は `PRIVATE` のまま可能です）。
 
-## 2. タグ作成と GitHub Release `v0.1.0` のモデル資産アップロード
-
-`crates/doc-restoration/manifest.json` のダウンロード URL は `v0.1.0` リリースを指しています。crates.io publish 前後に必ずアセットをアップロードし、URL 到達性とハッシュを確認してください。
-
-```sh
-git checkout main
-git pull --ff-only
-git tag -a v0.1.0 -m "doc-restoration v0.1.0"
-git push origin v0.1.0
-
-gh release create v0.1.0 \
-  --title "doc-restoration v0.1.0" \
-  --notes "Initial release of pure-Rust doc-restoration library and v0.1.0 official text-first 1x/2x ONNX models (MIT OR Apache-2.0)." \
-  /tmp/docres-pbi37c/release-assets/doc-restoration-1x-auxmask-v0.1.0.onnx \
-  /tmp/docres-pbi37c/release-assets/doc-restoration-2x-textfirst-t128-v0.1.0.onnx \
-  /tmp/docres-pbi37c/release-assets/doc-restoration-2x-textfirst-t256-v0.1.0.onnx \
-  /tmp/docres-pbi37c/release-assets/SHA256SUMS.txt
-```
-
-公開後の URL 到達性とハッシュ検証例:
-
-```sh
-curl -fsSL https://github.com/armaniacs/doc-restoration-rs/releases/download/v0.1.0/SHA256SUMS.txt
-```
-
-## 3. crates.io 初回 publish
-
-```sh
-RUSTC_WRAPPER="" cargo package -p doc-restoration --list --locked
-RUSTC_WRAPPER="" cargo publish -p doc-restoration --dry-run --locked
-# 内容確認後、実際に公開:
-RUSTC_WRAPPER="" cargo publish -p doc-restoration --locked
-```
-
-## 4. Trusted Publishing の設定（推奨）
+## 5. Trusted Publishing の設定（推奨）
 
 - crates.io のクレート設定画面で、GitHub リポジトリ `armaniacs/doc-restoration-rs` のリリースワークフロー向けに Trusted Publishing を登録する
 - 以降のバージョン公開は手動トークンを置かずに OIDC 経由で行う
 
-## 5. `pdfukei` 側（PBI-26、0.10.0 以降）への引き継ぎ
+## 6. `pdfukei` 側（PBI-26、0.10.0 以降）への引き継ぎ
 
 - `crates/doc-restoration/manifest.json` と [`docs/pdfukei-integration.md`](pdfukei-integration.md) を参照し、`pdfukei` に `doc-restoration = "=0.1.0"` を追加して統合を進める
-- 公開後のモデル資産 URL から取得して SHA-256 検証が通ることを確認してから `pdfukei` の PR をマージする
+- 公開後のモデル資産 URL（または認証済み `gh` 取得）で SHA-256 検証が通ることを確認してから `pdfukei` の PR をマージする
