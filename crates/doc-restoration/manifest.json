@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "release_tag": "v0.1.0",
+  "crate_name": "doc-restoration",
+  "models": [
+    {
+      "id": "text-first-1x-aux-v0.1.0",
+      "filename": "doc-restoration-1x-auxmask-v0.1.0.onnx",
+      "scale": "X1",
+      "tile_size": 256,
+      "overlap": 16,
+      "opset": 17,
+      "size_bytes": 725538,
+      "sha256": "dad50eb51f14df1abb795850140b6a7fddeffc5e716d44366444c398fc56995e",
+      "license": "MIT OR Apache-2.0",
+      "min_crate_version": "0.1.0",
+      "recommended_region": "full-page",
+      "url": "https://github.com/armaniacs/doc-restoration-rs/releases/download/v0.1.0/doc-restoration-1x-auxmask-v0.1.0.onnx",
+      "provenance": "Trained from scratch on rights-clean synthetic OFL-1.1 pages (BIZ UDPGothic Regular + BIZ UDPMincho Regular, dataset manifest SHA-256 44e596824038a5efcedea6b3c4272c8ae8b9fb213a5491ecb76ad616225ab5a9, config research/doc-restoration/configs/pbi37c-1x-auxmask.json, step 2200, 179119 params)."
+    },
+    {
+      "id": "text-first-2x-t128-v0.1.0",
+      "filename": "doc-restoration-2x-textfirst-t128-v0.1.0.onnx",
+      "scale": "X2",
+      "tile_size": 128,
+      "overlap": 16,
+      "opset": 17,
+      "size_bytes": 567351,
+      "sha256": "65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3",
+      "license": "MIT OR Apache-2.0",
+      "min_crate_version": "0.1.0",
+      "recommended_region": "text-first",
+      "url": "https://github.com/armaniacs/doc-restoration-rs/releases/download/v0.1.0/doc-restoration-2x-textfirst-t128-v0.1.0.onnx",
+      "provenance": "Trained from scratch on rights-clean synthetic OFL-1.1 pages (BIZ UDPGothic Regular + BIZ UDPMincho Regular, dataset manifest SHA-256 44e596824038a5efcedea6b3c4272c8ae8b9fb213a5491ecb76ad616225ab5a9, config research/doc-restoration/configs/pbi37c-2x-textfirst.json, step 2000, 139379 params)."
+    },
+    {
+      "id": "text-first-2x-t256-v0.1.0",
+      "filename": "doc-restoration-2x-textfirst-t256-v0.1.0.onnx",
+      "scale": "X2",
+      "tile_size": 256,
+      "overlap": 16,
+      "opset": 17,
+      "size_bytes": 567379,
+      "sha256": "8fb59ef0aea9ee87bfa1d8ffea1b00acfd18a04bc9e943ef6b512d810aede45d",
+      "license": "MIT OR Apache-2.0",
+      "min_crate_version": "0.1.0",
+      "recommended_region": "text-first",
+      "url": "https://github.com/armaniacs/doc-restoration-rs/releases/download/v0.1.0/doc-restoration-2x-textfirst-t256-v0.1.0.onnx",
+      "provenance": "Same checkpoint as text-first-2x-t128-v0.1.0 exported at tile_size=256 for GUI compatibility (config research/doc-restoration/configs/pbi37c-2x-textfirst.json, step 2000, 139379 params)."
+    }
+  ]
+}

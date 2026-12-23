@@ -2,10 +2,13 @@
 //!
 //! ```
 //! use doc_restoration::{
-//!     ClassicalConfig, RegionPolicy, RestorationMethod, RestoreRequest,
+//!     ClassicalConfig, ModelManifest, RegionPolicy, RestorationMethod, RestoreRequest,
 //!     Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
 //! };
 //! use image::{DynamicImage, Rgb, RgbImage};
+//!
+//! let manifest = ModelManifest::official().unwrap();
+//! assert!(manifest.get("text-first-1x-aux-v0.1.0").is_some());
 //!
 //! let restorer = Restorer::new(RestorerConfig::default()).unwrap();
 //! let img = DynamicImage::ImageRgb8(RgbImage::from_pixel(32, 32, Rgb([240, 240, 240])));
@@ -19,6 +22,7 @@
 
 mod classical;
 pub mod error;
+pub mod manifest;
 mod mask;
 mod onnx;
 pub mod restorer;
@@ -27,6 +31,7 @@ mod tiling;
 pub mod types;
 
 pub use error::RestorationError;
+pub use manifest::{ModelEntry, ModelManifest, MANIFEST_SCHEMA_VERSION, OFFICIAL_MANIFEST_JSON};
 pub use restorer::Restorer;
 pub use types::{
     ClassicalConfig, ClassicalPreset, MaskStats, ModelSource, ModelSpec, RegionPolicy,

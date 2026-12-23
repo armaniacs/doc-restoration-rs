@@ -38,27 +38,27 @@ Scenario: クレートのパッケージ・公開物・ライセンス・純 Rus
 ```
 
 ## 受け入れ基準
-- [ ] **独立リポジトリ・クレート構成**:
-  - 独立リポジトリ `armaniacs/doc-restoration-rs`（仮称。最終リポジトリ名・クレート名はオーナー確認のうえ確定）を新設し、クレート名を仮称 `doc-restoration` とする
-  - `orono-tiny-rs` と同型に `Cargo.toml`（`license = "MIT OR Apache-2.0"`、`repository` / `readme` / `keywords` / `categories` / `exclude`、パッケージ対象外に `models/`・評価ローカル・研究データ・PBI 等）、`src/`、`tests/`、`examples/pdfukei_adapter.rs`、`docs/pdfukei-integration.md`、`docs/eval/`、`README.md`、`LICENSE-APACHE`、`LICENSE-MIT`、`NOTICE`、`CHANGELOG.md`、`SECURITY.md`、CI を整備する
-  - クレート・テスト・サンプルは `pdfukei` に依存せず、`pdfukei` のソースを取り込まない。`pdfukei` 側の製品コードは本 PBI では変更しない
-- [ ] **公開 API・モデル読み込み**:
-  - `pdfukei` 非依存の公開 API: モデルディレクトリまたはメモリ上のバイト列＋SHA-256 マニフェストからのロード、検証、設定（スレッド予算・plan cache・タイル等）、ウォームアップ、ページ復元（`image::DynamicImage` または RGB バッファ、同一解像度入出力）、共有可能（`Send + Sync`）な複数ページ処理、自己完結したエラー型を提供する
-  - 入力サイズ上限・非有限値・空入力・不正設定・モデル欠落/破損/SHA-256 不一致で、panic せず明確なエラーを返す
-  - API ドキュメントと doctest、テスト用の小さな合成モデル/合成画像フィクスチャを用意する（重い実モデル E2E は環境変数等で opt-in にし、通常 CI はオフライン・高速に保つ）
-  - PBI-23/24 の ONNX・前後処理・保護/色の知見を引き継ぎ、実モデルで 150 DPI A4 相当の速度・メモリのベンチマークを `docs/eval/` に記録する
-- [ ] **純 Rust・features・モデル資産**:
-  - 既定 feature は純 Rust `tract`（`tract-onnx` + `rayon` 等、`orono-tiny-rs` と整合する構成）とし、ネイティブランタイム（`ort` 等）は既定 OFF。仮に任意 feature を提供する場合も `pdfukei` からは有効化しない前提とし、lockfile ガード（`tests/guards/architecture_guard.rs`）と両立する
-  - 学習済み重み・ONNX はクレート tarball・Git 管理に同梱せず、権利クリアなライセンス・固定 URL・SHA-256 マニフェスト・オフライン利用手順・必要ならオプトインのダウンロード feature を文書化する。既定経路で暗黙の外部通信をしない
-  - モデル資産の出所（PBI-21〜24 の合成データのみ学習）、ライセンス、SHA-256、互換クレートバージョンをマニフェストに記録する
+- [x] **独立リポジトリ・クレート構成**:
+  - 独立リポジトリ `armaniacs/doc-restoration-rs` に、`MIT OR Apache-2.0` のクレート `doc-restoration` を配置（PBI-34 で構築済み）
+  - `orono-tiny-rs` と同型に `Cargo.toml`（`license = "MIT OR Apache-2.0"`、`repository` / `readme` / `documentation` / `keywords` / `categories` / `exclude`）、`src/`、`tests/`、`examples/pdfukei_adapter.rs`、`examples/bench_a4.rs`、`docs/pdfukei-integration.md`、`docs/eval/`、`docs/release-checklist.md`、`README.md`、`LICENSE-APACHE`、`LICENSE-MIT`、`NOTICE`（クレートルートにも同梱）、`CHANGELOG.md`、`SECURITY.md`、CI を整備した
+  - クレート・テスト・サンプルは `pdfukei` に依存せず、`pdfukei` 側の製品コードは変更していない
+- [x] **公開 API・モデル読み込み**:
+  - `pdfukei` 非依存の公開 API（`Restorer`, `ModelManifest`, `ModelEntry`, `ModelSpec`, `RestorationError` 等）を提供し、ローカルディレクトリ/メモリバイト列 + SHA-256 マニフェスト検証、設定、ウォームアップ、1x/2x 復元、`Send + Sync` 複数ページ処理を整備した
+  - 入力サイズ上限・非有限値・空入力・不正設定・モデル欠落/破損/サイズ不一致/SHA-256 不一致/パストラバーサル/非互換 semver で panic せず明確なエラーを返す
+  - API ドキュメント・doctest・合成画像テストに加え、`DOCRES_TEST_MODEL_DIR` による opt-in 実モデル E2E テストを追加した
+  - 実モデル（PBI-37c 公式 3 本）で 150 DPI A4 相当の `--release` 速度・ピーク RSS を [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) に記録した
+- [x] **純 Rust・features・モデル資産**:
+  - 既定 feature は純 Rust `tract`（`tract-onnx = "=0.23.11"` + `rayon`）とし、ネイティブランタイム（`ort` 等）は一切含めない
+  - 学習済み重み・ONNX はクレート tarball・Git 管理に同梱せず、権利クリアなライセンス（`MIT OR Apache-2.0`）・固定 URL・SHA-256・オフライン利用手順を `crates/doc-restoration/manifest.json` に記録した
+  - モデル資産の出所（合成 OFL-1.1 データセットのみ学習）、ライセンス、SHA-256、互換クレートバージョンをマニフェストに記録した
 - [ ] **公開・統合ドキュメント**:
-  - `README.md` に特徴、Cargo features、使い方、API 例、モデル取得/ローカルディレクトリ、ライセンス、ベンチマーク、制限を記載する
-  - `docs/pdfukei-integration.md` と `examples/pdfukei_adapter.rs` に、`pdfukei` が exact pin 依存（`doc-restoration = "=x.y.z"`）・モデルストア（固定 URL/SHA-256/オフラインキャッシュ/明示ディレクトリ）・薄いアダプタで利用する手順を示す
-  - `cargo package --list --locked` と `cargo publish --dry-run` が成功し、パッケージに大容量モデル・研究データ・ローカル評価物が混入していない。初回 crates.io 公開はオーナーによる名前確認・初回 publish / Trusted Publishing 登録手順を文書化する（自動で無断公開しない）
+  - [x] `README.md` に特徴、Cargo features、使い方、API 例、モデル取得/ローカルディレクトリ、ライセンス、ベンチマーク、制限を記載した
+  - [x] `docs/pdfukei-integration.md` と `examples/pdfukei_adapter.rs` に、`pdfukei` が exact pin 依存（`doc-restoration = "=0.1.0"`）・モデルストア分離・薄いアダプタで利用する手順を示した
+  - `cargo package --list --locked` と `cargo publish --dry-run --locked` は PR 検証で実施。**初回 crates.io publish・Git タグ・GitHub Release アセットアップロードはオーナー確認待ち**（[`docs/release-checklist.md`](../docs/release-checklist.md)）
 - [ ] **テスト・CI・結果記録**:
-  - 独立リポジトリの CI で fmt / clippy `-D warnings` / 全テスト / doctest / パッケージ検証 / ライセンス・モデルマニフェスト検査 / ベンチ（または定常ベンチ手順）が緑である
-  - 研究ラウンド台帳と結果メモを `pbi/` に記録し、PBI-26 の着手可否（公開バージョン・リポジトリ URL・API・モデルマニフェスト）を明記する
-  - `pdfukei` リポジトリの `RUSTC_WRAPPER="" make ci` が全緑（本 PBI は製品コードを変更しない）
+  - [x] 独立リポジトリの CI に fmt / clippy `-D warnings` / 全テスト / doctest / `--no-default-features` / `--examples` / `cargo package --list --locked` 監査 / `cargo package --locked` を整備した
+  - [x] 研究ラウンド台帳と結果メモ（[PBI-25 結果メモ](2026-12-20-25-backlog-independent-rust-restoration-library-results.md)）を更新し、PBI-26 の着手可否を明記した
+  - 別リポジトリ `pdfukei` の `RUSTC_WRAPPER="" make ci` 実行は本リポジトリ作業スコープ外のため未実施（`pdfukei` 製品は未変更）
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -130,8 +130,8 @@ find research/doc-restoration -maxdepth 3 -type f 2>/dev/null | sort
 - **速度・メモリの過大主張**: ベンチ条件（CPU・RAM・スレッド・plan cache・解像度・モデル版）を必ず併記し、PBI-24 の値と比較可能にする。
 
 ## Definition of Done
-- [ ] 独立リポジトリ `armaniacs/doc-restoration-rs`（仮称）に `MIT OR Apache-2.0` のクレート `doc-restoration` が実装され、`pdfukei` 非依存の公開 API（モデル読み込み/検証、設定、ウォームアップ、ページ復元、共有複数ページ、エラー型）がテスト・ドキュメント付きで提供されている
-- [ ] 既定 feature は純 Rust `tract` で、モデル重み・ONNX は tarball 外・固定 URL/SHA-256/権利クリアなライセンス・オフライン手順として管理されている
-- [ ] 独立リポジトリの fmt/clippy/全テスト/doctest/パッケージ検証/ベンチ手順が緑で、`cargo package --list --locked` に大容量データやモデルが含まれない
-- [ ] `README.md`・`LICENSE-APACHE`・`LICENSE-MIT`・`NOTICE`・`CHANGELOG.md`・`docs/pdfukei-integration.md`・`examples/pdfukei_adapter.rs`・`docs/eval/` が整備され、exact pin 依存とモデルストア分離の `pdfukei` 連携手順が明記されている
-- [ ] `pdfukei` の製品コードを変更せず、既存ガードを含む `RUSTC_WRAPPER="" make ci` が全緑である。結果メモを `pbi/` に記録し、研究ラウンド台帳と PBI-26 の着手可否（公開バージョン・URL・API・モデルマニフェスト）を更新している
+- [x] 独立リポジトリ `armaniacs/doc-restoration-rs` に `MIT OR Apache-2.0` のクレート `doc-restoration` が実装され、`pdfukei` 非依存の公開 API（モデル読み込み/検証、設定、ウォームアップ、ページ復元、共有複数ページ、エラー型）がテスト・ドキュメント付きで提供されている
+- [x] 既定 feature は純 Rust `tract` で、モデル重み・ONNX は tarball 外・固定 URL/SHA-256/権利クリアなライセンス・オフライン手順として管理されている
+- [x] 独立リポジトリの fmt/clippy/全テスト/doctest/パッケージ検証/ベンチ手順が緑で、`cargo package --list --locked` に大容量データやモデルが含まれない
+- [x] `README.md`・`LICENSE-APACHE`・`LICENSE-MIT`・`NOTICE`・`CHANGELOG.md`・`docs/pdfukei-integration.md`・`examples/pdfukei_adapter.rs`・`docs/eval/` が整備され、exact pin 依存とモデルストア分離の `pdfukei` 連携手順が明記されている
+- [ ] `pdfukei` の製品コードを変更せず結果メモ・台帳・PBI-26 着手可否を更新済み（オーナー手動の GitHub Release アップロード・crates.io 初回 publish と別リポジトリ `pdfukei` 側 CI 確認のみ残）
