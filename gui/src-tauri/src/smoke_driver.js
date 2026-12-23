@@ -63,6 +63,8 @@
       assert(/^v\d+\.\d+\.\d+$/.test(ver), `unexpected version badge: ${ver}`);
       assert(isVisible(el("dropzone")), "dropzone should be visible initially");
       assert(!isVisible(el("viewer-viewport")), "viewer-viewport should be hidden initially");
+      assert(!isVisible(el("file-bar")), "file-bar should be hidden initially");
+      assert(el("btn-remove-file").disabled, "btn-remove-file should be disabled initially");
       assert(el("btn-export-page").disabled, "export-page should be disabled initially");
       assert(el("btn-export-all").disabled, "export-all should be disabled initially");
       return `version=${ver}`;
@@ -314,6 +316,69 @@
       assert(el("btn-prev").disabled, "btn-prev should be disabled on page 1");
       assert(!el("btn-next").disabled, "btn-next should be enabled on page 1");
       return "1 -> 2 -> 1";
+    });
+
+    await runCheck("file_list_add_switch_remove", async () => {
+      const origOpen = window.__TAURI__.dialog.open;
+      try {
+        assert(isVisible(el("file-bar")), "file-bar should be visible after loading a file");
+        assert(document.querySelectorAll(".file-tab").length === 1, "expected 1 initial file tab");
+
+        window.__TAURI__.dialog.open = async () => [cfg.cancelPdf];
+        el("btn-add-file").click();
+        await waitFor(
+          "second file added and active",
+          () =>
+            document.querySelectorAll(".file-tab").length === 2 &&
+            el("file-label").textContent.trim() === "synthetic_cancel_8p.pdf" &&
+            el("page-total").textContent.trim() === "/ 8" &&
+            el("status-text").textContent.startsWith("準備完了"),
+          15000
+        );
+
+        document.querySelectorAll(".file-tab")[0].click();
+        await waitFor(
+          "switched back to first file",
+          () =>
+            el("file-label").textContent.trim() === "synthetic_exam_2p.pdf" &&
+            el("page-total").textContent.trim() === "/ 2" &&
+            el("status-text").textContent.startsWith("準備完了"),
+          10000
+        );
+
+        document.querySelectorAll(".file-tab-close")[1].click();
+        await raf();
+        assert(
+          document.querySelectorAll(".file-tab").length === 1,
+          "expected 1 tab after closing second tab"
+        );
+        assert(
+          el("file-label").textContent.trim() === "synthetic_exam_2p.pdf",
+          "expected first file to stay active"
+        );
+
+        el("btn-remove-file").click();
+        await raf();
+        assert(isVisible(el("dropzone")), "dropzone should reappear after removing last file");
+        assert(!isVisible(el("viewer-viewport")), "viewer-viewport should hide after removing last file");
+        assert(!isVisible(el("file-bar")), "file-bar should hide after removing last file");
+        assert(el("file-label").textContent.trim() === "未選択", "file-label should reset to 未選択");
+        assert(el("btn-export-page").disabled, "export-page should disable when empty");
+
+        window.__TAURI__.dialog.open = async () => [cfg.examPdf];
+        el("btn-open").click();
+        await waitFor(
+          "exam PDF reopened",
+          () =>
+            el("file-label").textContent.trim() === "synthetic_exam_2p.pdf" &&
+            document.querySelectorAll(".file-tab").length === 1 &&
+            el("status-text").textContent.startsWith("準備完了"),
+          10000
+        );
+        return "add -> switch -> close tab -> remove last -> reopen";
+      } finally {
+        window.__TAURI__.dialog.open = origOpen;
+      }
     });
 
     await runCheck("export_single_page_png_and_reveal", async () => {

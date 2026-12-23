@@ -7,6 +7,8 @@ const SUPPORTED_EXT = [".pdf", ".png", ".jpg", ".jpeg"];
 const STRENGTH_LABELS = { mild: "弱", standard: "標準", crisp: "くっきり" };
 
 const state = {
+  files: [], // Array<{ path, name, docInfo, page }>
+  activeIndex: -1,
   path: null,
   docInfo: null,
   page: 1,
@@ -200,33 +202,210 @@ function updateMetrics(resp) {
   }
 }
 
-async function openFile(path) {
-  if (!isSupportedPath(path)) {
+function renderFileBar() {
+  const bar = el("file-bar");
+  const tabs = el("file-tabs");
+  const hasFiles = state.files.length > 0;
+  bar.hidden = !hasFiles;
+  el("btn-open").disabled = state.exporting;
+  el("btn-add-file").disabled = state.exporting;
+  el("btn-clear-files").disabled = state.exporting || !hasFiles;
+  el("btn-remove-file").disabled = state.exporting || state.activeIndex < 0;
+
+  tabs.textContent = "";
+  state.files.forEach((item, idx) => {
+    const tab = document.createElement("div");
+    tab.className = "file-tab";
+    tab.classList.toggle("active", idx === state.activeIndex);
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", idx === state.activeIndex ? "true" : "false");
+    tab.title = item.path;
+    tab.addEventListener("click", () => {
+      if (state.exporting || idx === state.activeIndex) return;
+      activateFile(idx);
+    });
+
+    const name = document.createElement("span");
+    name.className = "file-tab-name";
+    name.textContent = item.name;
+    tab.appendChild(name);
+
+    const pages = document.createElement("span");
+    pages.className = "file-tab-pages";
+    pages.textContent = `${item.docInfo.page_count}頁`;
+    tab.appendChild(pages);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "file-tab-close";
+    closeBtn.textContent = "×";
+    closeBtn.title = `${item.name} を一覧から削除`;
+    closeBtn.setAttribute("aria-label", `${item.name} を一覧から削除`);
+    closeBtn.disabled = state.exporting;
+    closeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      removeFileAt(idx);
+    });
+    tab.appendChild(closeBtn);
+
+    tabs.appendChild(tab);
+  });
+}
+
+function clearActiveView() {
+  state.activeIndex = -1;
+  state.path = null;
+  state.docInfo = null;
+  state.page = 1;
+  state.lastExportPath = null;
+  state.previewSeq += 1;
+  el("file-label").textContent = "未選択";
+  el("page-total").textContent = "/ 0";
+  el("page-input").value = "1";
+  el("page-input").disabled = true;
+  el("btn-prev").disabled = true;
+  el("btn-next").disabled = true;
+  el("btn-export-page").disabled = true;
+  el("btn-export-all").disabled = true;
+  el("btn-reveal").hidden = true;
+  el("viewer-viewport").hidden = true;
+  el("dropzone").hidden = false;
+  el("fallback-notice").hidden = true;
+  el("fallback-notice").textContent = "";
+  const metrics = el("metrics");
+  metrics.textContent = "";
+  const placeholder = document.createElement("span");
+  placeholder.textContent = "未読込";
+  metrics.appendChild(placeholder);
+  showError("");
+  setStatus("待機中");
+  renderFileBar();
+}
+
+function syncActivePage(nextPage) {
+  state.page = nextPage;
+  if (state.activeIndex >= 0 && state.files[state.activeIndex]) {
+    state.files[state.activeIndex].page = nextPage;
+  }
+}
+
+async function activateFile(index) {
+  if (index < 0 || index >= state.files.length) {
+    return;
+  }
+  if (state.activeIndex >= 0 && state.files[state.activeIndex]) {
+    state.files[state.activeIndex].page = state.page;
+  }
+  const item = state.files[index];
+  const info = item.docInfo;
+  state.activeIndex = index;
+  state.path = item.path;
+  state.docInfo = info;
+  state.page = item.page;
+  el("file-label").textContent = item.name;
+  el("page-total").textContent = `/ ${info.page_count}`;
+  el("page-input").max = String(info.page_count);
+  el("page-input").value = String(item.page);
+  el("page-input").disabled = info.page_count <= 1;
+  el("btn-prev").disabled = item.page <= 1;
+  el("btn-next").disabled = item.page >= info.page_count;
+  el("btn-export-page").disabled = state.exporting;
+  el("btn-export-all").disabled = state.exporting;
+  el("btn-reveal").hidden = true;
+  el("dropzone").hidden = true;
+  el("viewer-viewport").hidden = false;
+  showError("");
+  renderFileBar();
+  await refreshPreview();
+}
+
+async function openFiles(rawPaths) {
+  if (state.exporting) {
+    return;
+  }
+  const list = Array.isArray(rawPaths) ? rawPaths : rawPaths ? [rawPaths] : [];
+  const supported = [];
+  const seen = new Set();
+  for (const p of list) {
+    if (typeof p === "string" && isSupportedPath(p) && !seen.has(p)) {
+      seen.add(p);
+      supported.push(p);
+    }
+  }
+  if (supported.length === 0) {
     showError("PDF・JPEG・PNG ファイルを選択してください。");
     return;
   }
-  showError("");
+
+  let firstTargetIndex = -1;
+  let lastError = null;
   setStatus("読み込み中...");
-  try {
-    const info = await invoke("inspect_document", { path });
-    state.path = path;
-    state.docInfo = info;
-    state.page = 1;
-    el("file-label").textContent = baseName(path);
-    el("page-total").textContent = `/ ${info.page_count}`;
-    el("page-input").max = String(info.page_count);
-    el("page-input").value = "1";
-    el("page-input").disabled = info.page_count <= 1;
-    el("btn-prev").disabled = true;
-    el("btn-next").disabled = info.page_count <= 1;
-    el("btn-export-page").disabled = false;
-    el("btn-export-all").disabled = false;
-    el("dropzone").hidden = true;
-    el("viewer-viewport").hidden = false;
-    await refreshPreview();
-  } catch (err) {
-    showError(err);
+  for (const path of supported) {
+    const existingIdx = state.files.findIndex((item) => item.path === path);
+    if (existingIdx >= 0) {
+      if (firstTargetIndex < 0) firstTargetIndex = existingIdx;
+      continue;
+    }
+    try {
+      const info = await invoke("inspect_document", { path });
+      const newIdx = state.files.length;
+      state.files.push({ path, name: baseName(path), docInfo: info, page: 1 });
+      if (firstTargetIndex < 0) firstTargetIndex = newIdx;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  renderFileBar();
+  if (firstTargetIndex >= 0) {
+    await activateFile(firstTargetIndex);
+    if (lastError) {
+      showError(lastError);
+    }
+  } else if (lastError) {
+    showError(lastError);
     setStatus("読み込みに失敗しました");
+  }
+}
+
+function removeFileAt(index) {
+  if (state.exporting || index < 0 || index >= state.files.length) {
+    return;
+  }
+  const wasActive = index === state.activeIndex;
+  state.files.splice(index, 1);
+  if (state.files.length === 0) {
+    clearActiveView();
+    return;
+  }
+  if (wasActive) {
+    activateFile(Math.min(index, state.files.length - 1));
+    return;
+  }
+  if (index < state.activeIndex) {
+    state.activeIndex -= 1;
+  }
+  renderFileBar();
+}
+
+function clearAllFiles() {
+  if (state.exporting) {
+    return;
+  }
+  state.files = [];
+  clearActiveView();
+}
+
+async function pickAndAddFiles() {
+  if (state.exporting) {
+    return;
+  }
+  const selected = await openDialog({
+    multiple: true,
+    filters: [{ name: "PDF / 画像", extensions: ["pdf", "png", "jpg", "jpeg"] }],
+  });
+  if (selected) {
+    await openFiles(selected);
   }
 }
 
@@ -320,6 +499,7 @@ async function runExport(singlePage) {
   el("btn-reveal").hidden = true;
   el("progress-track").hidden = false;
   el("progress-fill").style.width = "0%";
+  renderFileBar();
   setStatus("書き出しを開始しています...");
 
   try {
@@ -340,9 +520,10 @@ async function runExport(singlePage) {
     setStatus("書き出しを中断または失敗しました");
   } finally {
     state.exporting = false;
-    el("btn-export-page").disabled = false;
-    el("btn-export-all").disabled = false;
+    el("btn-export-page").disabled = state.activeIndex < 0;
+    el("btn-export-all").disabled = state.activeIndex < 0;
     el("btn-cancel").hidden = true;
+    renderFileBar();
   }
 }
 
@@ -419,31 +600,27 @@ async function init() {
     el("app-version").textContent = "v0.1.0";
   }
 
-  el("btn-open").addEventListener("click", async () => {
-    const selected = await openDialog({
-      multiple: false,
-      filters: [{ name: "PDF / 画像", extensions: ["pdf", "png", "jpg", "jpeg"] }],
-    });
-    const path = Array.isArray(selected) ? selected[0] : selected;
-    if (path) await openFile(path);
-  });
+  el("btn-open").addEventListener("click", pickAndAddFiles);
+  el("btn-add-file").addEventListener("click", pickAndAddFiles);
+  el("btn-remove-file").addEventListener("click", () => removeFileAt(state.activeIndex));
+  el("btn-clear-files").addEventListener("click", clearAllFiles);
 
   el("btn-prev").addEventListener("click", () => {
     if (state.page > 1) {
-      state.page -= 1;
+      syncActivePage(state.page - 1);
       refreshPreview();
     }
   });
   el("btn-next").addEventListener("click", () => {
     if (state.docInfo && state.page < state.docInfo.page_count) {
-      state.page += 1;
+      syncActivePage(state.page + 1);
       refreshPreview();
     }
   });
   el("page-input").addEventListener("change", () => {
     if (!state.docInfo) return;
     const next = Math.max(1, Math.min(state.docInfo.page_count, Number(el("page-input").value) || 1));
-    state.page = next;
+    syncActivePage(next);
     refreshPreview();
   });
 
@@ -539,10 +716,10 @@ async function init() {
   window.addEventListener("keydown", (ev) => {
     if (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT") return;
     if (ev.key === "ArrowLeft" && state.page > 1) {
-      state.page -= 1;
+      syncActivePage(state.page - 1);
       refreshPreview();
     } else if (ev.key === "ArrowRight" && state.docInfo && state.page < state.docInfo.page_count) {
-      state.page += 1;
+      syncActivePage(state.page + 1);
       refreshPreview();
     }
   });
@@ -551,11 +728,12 @@ async function init() {
   wirePanning();
   syncModelRows();
   updateModeButtons();
+  renderFileBar();
 
   await listen("tauri://drag-drop", (event) => {
     const paths = event.payload?.paths ?? [];
-    const hit = paths.find(isSupportedPath);
-    if (hit) openFile(hit);
+    const hits = paths.filter(isSupportedPath);
+    if (hits.length > 0) openFiles(hits);
   });
   await listen("doc-restoration://progress", (event) => {
     const p = event.payload;
