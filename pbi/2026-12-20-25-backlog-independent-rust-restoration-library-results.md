@@ -57,7 +57,7 @@ PBI-37（PBI-37c）がオーナー実スキャン目視 `go` で完了したこ�
 ## PBI-26（`pdfukei` 0.10.0 以降）着手可否
 
 - **READY（`doc-restoration = "=0.1.0"` crates.io 公開・GitHub Release `v0.1.0` 作成済み）**
-- リポジトリ URL: `https://github.com/armaniacs/doc-restoration-rs`（注: 現時点で `PRIVATE` のため、匿名 `curl` での Release アセット取得には `PUBLIC` 化が必要）
+- リポジトリ URL: `https://github.com/armaniacs/doc-restoration-rs`（リポジトリが `PRIVATE` の場合は、匿名 `curl` での Release アセット取得には `PUBLIC` 化が必要）
 - 公開クレート名・exact pin: `doc-restoration = "=0.1.0"`（`pubtime`: `2026-12-23T22:45:20Z`）
 - 参照ドキュメント: [`docs/pdfukei-integration.md`](../docs/pdfukei-integration.md)
 - 公開手順: [`docs/release-checklist.md`](../docs/release-checklist.md)

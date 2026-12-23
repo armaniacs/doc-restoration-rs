@@ -158,7 +158,7 @@ PBI-25（公開モデル配布）の go / no-go を判断するため、ロー�
 
 ### 実行コマンド例（CLI）
 ```sh
-CLI=/Users/yaar/.cache/cargo-target/release/doc-restoration
+CLI=target/release/doc-restoration
 
 # 1x パターン③（text-first）
 "$CLI" restore <input.pdf> -o /tmp/docres-pbi37/owner-1x-aux.pdf \

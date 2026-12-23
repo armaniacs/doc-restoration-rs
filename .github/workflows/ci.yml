@@ -47,6 +47,9 @@ jobs:
         run: |
           bash -n scripts/release.sh
           ./scripts/release.sh --help
+      - name: Check for accidental local home paths
+        run: |
+          ! git grep -nE '(/Users/|/home/[A-Za-z0-9._-]+/)' -- ':!.github/workflows/ci.yml' ':!scripts/release.sh'
       - name: Python research tests and CP932 docs check
         run: make ci
 

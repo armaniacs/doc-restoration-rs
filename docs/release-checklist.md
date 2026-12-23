@@ -55,7 +55,7 @@ make package-check
   - `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` (`567351` B)
   - `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` (`567379` B)
   - `SHA256SUMS.txt` (`329` B)
-- **注意**: 現時点で GitHub リポジトリ `armaniacs/doc-restoration-rs` の可視性は `PRIVATE` です。認証なしの `curl` で GitHub Release アセット URL からダウンロードするには、オーナー判断でリポジトリを `PUBLIC` 化する必要があります（`gh` 認証経由の取得は `PRIVATE` のまま可能です）。
+- **注意**: リポジトリが `PRIVATE` の場合、認証なしの `curl` で GitHub Release アセットを取得できないため、匿名配布が必要なタイミングで `PUBLIC` 化してください（`gh` 認証経由の取得は `PRIVATE` のまま可能です）。
 
 ## 5. Trusted Publishing の設定（推奨）
 

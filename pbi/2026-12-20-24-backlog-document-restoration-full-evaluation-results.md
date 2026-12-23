@@ -39,7 +39,7 @@ seed 1 と seed 2 も同じ傾向で、3 seed とも second-order-full の H3 �
 
 ## 再現コマンド
 
-作業ディレクトリと成果物は `/tmp` に置き、リポジトリには入れない。`R=/Users/yaar/Playground/doc-restoration-rs/research/doc-restoration`、`OUT=/tmp/docres-pbi24`、`DS=/tmp/docres-ds-test` とする。
+作業ディレクトリと成果物は `/tmp` に置き、リポジトリには入れない。`R=$PWD/research/doc-restoration`、`OUT=/tmp/docres-pbi24`、`DS=/tmp/docres-ds-test` とする。
 
 ```sh
 # 1. データ生成と byte 一致確認（val 比較は別途 sha256 比較）
@@ -111,7 +111,7 @@ done
 - 評価ハーネス: orono-tiny は 960 件（160 ページ x 6 手法）を 23:36:58 から 23:57:37 に処理（約 20.6 分）、pp-ocrv6 は 23:57:37 から 00:28:09（約 30.5 分）。OCR 呼び出し込みの平均は約 1.3 秒/件と約 1.9 秒/件。
 - glyph fidelity（test 160 ページ、6 手法）: 17 秒。
 - 再現マニフェスト: `research/doc-restoration/manifests/pbi24-test-eval.json`。データセット manifest、3 モデルの設定・checkpoint・ONNX・監査 JSON、評価レポート 2 本、字形忠実度 JSON、依存ファイルの SHA-256、環境、ライセンス、再現コマンドを記録する。成果物ルート `/tmp/docres-pbi24` に対して `tools/audit_repro.py research/doc-restoration/manifests/pbi24-test-eval.json --root /tmp/docres-pbi24` を実行し、終了コード 0 を確認した。ルートには dataset、configs、checkpoints、requirements、Cargo.lock をシンボリックリンクで配置して監査した。
-- 検証: `make -C /Users/yaar/Playground/doc-restoration-rs ci` は終了コード 0（215 テスト、skip 61、docs の CP932 検査を含む）。`make test-train` も終了コード 0。製品コード（`src/`、`gui/`、`Cargo.toml`、`tests/`）は変更していない。
+- 検証: `make ci` は終了コード 0（215 テスト、skip 61、docs の CP932 検査を含む）。`make test-train` も終了コード 0。製品コード（`src/`、`gui/`、`Cargo.toml`、`tests/`）は変更していない。
 
 ## 結果
 

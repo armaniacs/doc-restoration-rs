@@ -38,8 +38,8 @@ Options:
   -h, --help            Show this help message.
 
 Examples:
-  make release-check ASSETS_DIR=/tmp/docres-pbi37c/release-assets
-  make release ASSETS_DIR=/tmp/docres-pbi37c/release-assets
+  make release-check ASSETS_DIR=/path/to/release-assets
+  make release ASSETS_DIR=/path/to/release-assets
   make release
 EOF
 }
@@ -338,6 +338,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo test --doc
 python3 "$ROOT_DIR/scripts/check-docs-charset.py"
+if git grep -nE '(/Users/|/home/[A-Za-z0-9._-]+/)' -- ':!.github/workflows/ci.yml' ':!scripts/release.sh'; then
+  die "local home path found in tracked files"
+fi
 
 PKG_LIST_TMP="$(mktemp)"
 trap 'rm -f "$PKG_LIST_TMP"' EXIT
