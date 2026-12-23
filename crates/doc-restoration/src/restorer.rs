@@ -2,11 +2,11 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use image::{DynamicImage, GrayImage, RgbImage};
+use image::{DynamicImage, GrayImage, Rgb, RgbImage};
 use rayon::prelude::*;
 
 use crate::classical::{
-    despeckle_isolated_paper_specks, restore_classical_1x, restore_classical_2x,
+    box_blur_f32, despeckle_isolated_paper_specks, restore_classical_1x, restore_classical_2x,
     upscale_original_2x,
 };
 use crate::error::RestorationError;
@@ -130,8 +130,10 @@ impl Restorer {
                     ScaleMode::X2 => restore_classical_2x(&working_rgb, ccfg),
                 },
                 RestorationMethod::OnnxModel(spec) => {
-                    self.cache
-                        .run_tiled(&working_rgb, spec, self.cfg.use_plan_cache)?
+                    let raw = self
+                        .cache
+                        .run_tiled(&working_rgb, spec, self.cfg.use_plan_cache)?;
+                    clamp_invented_chroma(&working_rgb, &raw, req.scale)
                 }
             };
             match mask_opt {
@@ -215,5 +217,111 @@ fn summarize_mask(mask: &GrayImage) -> MaskStats {
         mean_weight: sum / total as f32,
         text_pixel_ratio: high as f32 / total as f32,
         fallback_triggered: high == 0,
+    }
+}
+
+/// Suppresses hallucinated RGB tint where the local input region is monochrome/achromatic,
+/// while preserving saturated colors (red text, yellow highlights, color photos).
+fn clamp_invented_chroma(input: &RgbImage, output: &RgbImage, scale: ScaleMode) -> RgbImage {
+    let (iw_u32, ih_u32) = input.dimensions();
+    let (iw, ih) = (iw_u32 as usize, ih_u32 as usize);
+    let total = iw * ih;
+    if total == 0 {
+        return output.clone();
+    }
+    let mut in_r = Vec::with_capacity(total);
+    let mut in_g = Vec::with_capacity(total);
+    let mut in_b = Vec::with_capacity(total);
+    for px in input.pixels() {
+        in_r.push(f32::from(px[0]) / 255.0);
+        in_g.push(f32::from(px[1]) / 255.0);
+        in_b.push(f32::from(px[2]) / 255.0);
+    }
+    let mr = box_blur_f32(&in_r, iw, ih, 2);
+    let mg = box_blur_f32(&in_g, iw, ih, 2);
+    let mb = box_blur_f32(&in_b, iw, ih, 2);
+    let allow_in: Vec<f32> = (0..total)
+        .map(|i| {
+            let max_c = mr[i].max(mg[i]).max(mb[i]);
+            let min_c = mr[i].min(mg[i]).min(mb[i]);
+            (((max_c - min_c) - 0.035) / 0.045).clamp(0.0, 1.0)
+        })
+        .collect();
+
+    let (ow, oh) = output.dimensions();
+    let mut out = RgbImage::new(ow, oh);
+    let f = scale.factor();
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let allow = if f == 1 {
+                let ix = (ox as usize).min(iw - 1);
+                let iy = (oy as usize).min(ih - 1);
+                allow_in[iy * iw + ix]
+            } else {
+                let fx = ((ox as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (iw - 1) as f32);
+                let fy = ((oy as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (ih - 1) as f32);
+                let x0 = fx.floor() as usize;
+                let y0 = fy.floor() as usize;
+                let x1 = (x0 + 1).min(iw - 1);
+                let y1 = (y0 + 1).min(ih - 1);
+                let tx = fx - x0 as f32;
+                let ty = fy - y0 as f32;
+                let a00 = allow_in[y0 * iw + x0];
+                let a10 = allow_in[y0 * iw + x1];
+                let a01 = allow_in[y1 * iw + x0];
+                let a11 = allow_in[y1 * iw + x1];
+                let top = a00 + (a10 - a00) * tx;
+                let bot = a01 + (a11 - a01) * tx;
+                top + (bot - top) * ty
+            };
+            let px = output.get_pixel(ox, oy).0;
+            if allow >= 0.999 {
+                out.put_pixel(ox, oy, Rgb(px));
+            } else {
+                let r = f32::from(px[0]);
+                let g = f32::from(px[1]);
+                let b = f32::from(px[2]);
+                let y = 0.299 * r + 0.587 * g + 0.114 * b;
+                let nr = (y + allow * (r - y)).round().clamp(0.0, 255.0) as u8;
+                let ng = (y + allow * (g - y)).round().clamp(0.0, 255.0) as u8;
+                let nb = (y + allow * (b - y)).round().clamp(0.0, 255.0) as u8;
+                out.put_pixel(ox, oy, Rgb([nr, ng, nb]));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_invented_chroma_neutralizes_grayscale_tint() {
+        let input = RgbImage::from_pixel(16, 16, Rgb([40, 40, 40]));
+        let output_1x = RgbImage::from_pixel(16, 16, Rgb([90, 40, 50]));
+        let clamped_1x = clamp_invented_chroma(&input, &output_1x, ScaleMode::X1);
+        for px in clamped_1x.pixels() {
+            assert_eq!(px[0], px[1]);
+            assert_eq!(px[1], px[2]);
+        }
+
+        let output_2x = RgbImage::from_pixel(32, 32, Rgb([90, 40, 75]));
+        let clamped_2x = clamp_invented_chroma(&input, &output_2x, ScaleMode::X2);
+        assert_eq!(clamped_2x.dimensions(), (32, 32));
+        for px in clamped_2x.pixels() {
+            assert_eq!(px[0], px[1]);
+            assert_eq!(px[1], px[2]);
+        }
+    }
+
+    #[test]
+    fn clamp_invented_chroma_preserves_saturated_color() {
+        let input = RgbImage::from_pixel(16, 16, Rgb([210, 30, 30]));
+        let output = RgbImage::from_pixel(16, 16, Rgb([220, 28, 28]));
+        let clamped = clamp_invented_chroma(&input, &output, ScaleMode::X1);
+        let px = clamped.get_pixel(8, 8).0;
+        assert!(px[0] > px[1] + 80, "expected red preserved, got {px:?}");
+        assert_eq!(px, [220, 28, 28]);
     }
 }

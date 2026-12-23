@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 import torch
 import torch.nn.functional as F
 
@@ -180,6 +181,13 @@ def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: di
         prot_chroma = (pm * (pred_ch - targ_ch).abs()).sum() / (pm.sum() + 1e-6)
         total = total + protect_chroma_weight * prot_chroma
         parts["protect_chroma"] = float(prot_chroma.detach())
+    chroma_weight = float(cfg.get("chroma_weight", 0.0))
+    if chroma_weight > 0:
+        pred_ch = pred - pred.mean(dim=1, keepdim=True)
+        targ_ch = target - target.mean(dim=1, keepdim=True)
+        chroma_l = (weight * (pred_ch - targ_ch).abs()).mean()
+        total = total + chroma_weight * chroma_l
+        parts["chroma"] = float(chroma_l.detach())
     aux_mask_weight = float(cfg.get("aux_mask_weight", 0.0))
     if mask_logits is not None and aux_mask_weight > 0:
         bce_map = F.binary_cross_entropy_with_logits(mask_logits, text_mask.clamp(0.0, 1.0), reduction="none")
@@ -195,6 +203,118 @@ def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: di
 
 def _ink_centres(pair: Pair) -> np.ndarray:
     return np.argwhere(pair.ink)
+
+
+_BAYER4 = np.array([
+    [0, 8, 2, 10],
+    [12, 4, 14, 6],
+    [3, 11, 1, 9],
+    [15, 7, 13, 5],
+], dtype=np.float32) / 16.0
+
+
+def synthesize_halftone_region(hr_h: int, hr_w: int, rng: np.random.Generator) -> np.ndarray:
+    """Synthesize a clean monochrome (3, hr_h, hr_w) halftone/map patch in [0, 1]."""
+    style = int(rng.integers(4))
+    if style == 0:
+        # Ordered 4x4 Bayer dot-screen halftone.
+        density = float(rng.uniform(0.25, 0.82))
+        tile = np.tile(_BAYER4, ((hr_h + 3) // 4, (hr_w + 3) // 4))[:hr_h, :hr_w]
+        ink_val = float(rng.uniform(0.05, 0.22))
+        paper_val = float(rng.uniform(0.88, 0.99))
+        gray = np.where(tile < density, ink_val, paper_val).astype(np.float32)
+    elif style == 1:
+        # Fine monochrome stipple / dithered noise matching scanned exam maps.
+        density = float(rng.uniform(0.30, 0.80))
+        ink_val = float(rng.uniform(0.06, 0.25))
+        paper_val = float(rng.uniform(0.84, 0.98))
+        noise = rng.random((hr_h, hr_w), dtype=np.float32)
+        gray = np.where(noise < density, ink_val, paper_val).astype(np.float32)
+    elif style == 2:
+        # Parallel or cross-hatch line shading.
+        pitch = int(rng.integers(3, 6))
+        yy, xx = np.mgrid[0:hr_h, 0:hr_w]
+        mode = int(rng.integers(4))
+        if mode == 0:
+            lines = (yy % pitch) == 0
+        elif mode == 1:
+            lines = (xx % pitch) == 0
+        elif mode == 2:
+            lines = ((xx + yy) % pitch) == 0
+        else:
+            lines = ((xx % pitch) == 0) | ((yy % pitch) == 0)
+        ink_val = float(rng.uniform(0.10, 0.30))
+        paper_val = float(rng.uniform(0.88, 0.99))
+        gray = np.where(lines, ink_val, paper_val).astype(np.float32)
+    else:
+        # Dark solid gray fill with gentle monochrome grain.
+        base = float(rng.uniform(0.25, 0.75))
+        grain = rng.normal(0.0, float(rng.uniform(0.01, 0.05)), (hr_h, hr_w)).astype(np.float32)
+        gray = np.clip(base + grain, 0.0, 1.0)
+
+    if rng.random() < 0.60 and min(hr_h, hr_w) >= 24:
+        im = Image.fromarray(np.clip(np.rint(gray * 255.0), 0, 255).astype(np.uint8))
+        draw = ImageDraw.Draw(im)
+        for _ in range(int(rng.integers(1, 3))):
+            p0 = (int(rng.integers(0, hr_w)), int(rng.integers(0, hr_h)))
+            p1 = (int(rng.integers(0, hr_w)), int(rng.integers(0, hr_h)))
+            draw.line([p0, p1], fill=int(rng.integers(10, 45)), width=int(rng.integers(1, 3)))
+        for _ in range(int(rng.integers(1, 3))):
+            rad = int(rng.integers(5, 10))
+            if hr_w > 2 * rad + 2 and hr_h > 2 * rad + 2:
+                cx = int(rng.integers(rad + 1, hr_w - rad - 1))
+                cy = int(rng.integers(rad + 1, hr_h - rad - 1))
+                bbox = [cx - rad, cy - rad, cx + rad, cy + rad]
+                if rng.random() < 0.5:
+                    draw.ellipse(bbox, fill=245, outline=20, width=1)
+                else:
+                    draw.ellipse(bbox, outline=245, width=2)
+        gray = np.asarray(im, dtype=np.float32) / 255.0
+
+    return np.stack([gray, gray, gray], axis=0).astype(np.float32)
+
+
+def apply_halftone_augment(deg: np.ndarray, clean: np.ndarray, ink: np.ndarray,
+                           prot: np.ndarray, holes: np.ndarray, cfg: dict,
+                           rng: np.random.Generator, scale: int):
+    """Optionally paste a matched clean/degraded monochrome halftone patch as protected region."""
+    ha = cfg.get("halftone_augment")
+    if not ha or rng.random() >= float(ha.get("prob", 0.0)):
+        return deg, clean, ink, prot, holes
+    h_lr, w_lr = deg.shape[-2], deg.shape[-1]
+    rw = max(int(round(w_lr * float(rng.uniform(0.35, 1.0)))), 12)
+    rh = max(int(round(h_lr * float(rng.uniform(0.35, 1.0)))), 12)
+    rw, rh = min(rw, w_lr), min(rh, h_lr)
+    lx0 = int(rng.integers(0, w_lr - rw + 1))
+    ly0 = int(rng.integers(0, h_lr - rh + 1))
+    lx1, ly1 = lx0 + rw, ly0 + rh
+    hx0, hy0, hx1, hy1 = lx0 * scale, ly0 * scale, lx1 * scale, ly1 * scale
+
+    clean_ht = synthesize_halftone_region(hy1 - hy0, hx1 - hx0, rng)
+    deg_gray = clean_ht[0]
+    sigma = float(rng.uniform(0.0, 1.0))
+    if sigma > 0.05:
+        im = Image.fromarray(np.clip(np.rint(deg_gray * 255.0), 0, 255).astype(np.uint8))
+        im = im.filter(ImageFilter.GaussianBlur(sigma))
+        deg_gray = np.asarray(im, dtype=np.float32) / 255.0
+    fade = float(rng.uniform(0.0, 0.20))
+    if fade > 0:
+        deg_gray = deg_gray * (1.0 - fade) + (200.0 / 255.0) * fade
+    if scale == 2:
+        deg_gray = deg_gray.reshape(rh, 2, rw, 2).mean(axis=(1, 3)).astype(np.float32)
+    deg_ht = np.stack([deg_gray, deg_gray, deg_gray], axis=0).astype(np.float32)
+
+    deg = deg.copy()
+    clean = clean.copy()
+    ink = ink.copy()
+    prot = prot.copy()
+    holes = holes.copy()
+    deg[:, ly0:ly1, lx0:lx1] = np.clip(deg_ht, 0.0, 1.0)
+    clean[:, hy0:hy1, hx0:hx1] = clean_ht
+    prot[hy0:hy1, hx0:hx1] = 1.0
+    ink[hy0:hy1, hx0:hx1] = 0.0
+    holes[hy0:hy1, hx0:hx1] = 0.0
+    return deg, clean, ink, prot, holes
 
 
 def photometric_augment(deg: np.ndarray, cfg: dict, rng: np.random.Generator) -> np.ndarray:
@@ -267,15 +387,19 @@ def make_batch(pairs: list[Pair], centres: dict[str, np.ndarray], cfg: dict, rng
             y = int(rng.integers(0, h_lr - size + 1))
             x = int(rng.integers(0, w_lr - size + 1))
         deg, clean, ink, prot = crop_aligned_patch(pair, y, x, size, scale)
+        ink_f = ink.astype(np.float32)
+        prot_f = prot.astype(np.float32)
+        if include_holes and pair.holes is not None:
+            h_crop = pair.holes[y * scale:y * scale + hr_size, x * scale:x * scale + hr_size].astype(np.float32)
+        else:
+            h_crop = np.zeros((hr_size, hr_size), dtype=np.float32)
+        deg, clean, ink_f, prot_f, h_crop = apply_halftone_augment(
+            deg, clean, ink_f, prot_f, h_crop, cfg, rng, scale)
         xs.append(photometric_augment(deg, cfg, rng))
         ys.append(clean)
-        inks.append(ink.astype(np.float32))
-        prots.append(prot.astype(np.float32))
+        inks.append(ink_f)
+        prots.append(prot_f)
         if include_holes:
-            if pair.holes is not None:
-                h_crop = pair.holes[y * scale:y * scale + hr_size, x * scale:x * scale + hr_size].astype(np.float32)
-            else:
-                h_crop = np.zeros((hr_size, hr_size), dtype=np.float32)
             holes_list.append(h_crop)
     to = lambda a: torch.from_numpy(np.stack(a)).to(device)
     if include_holes:
@@ -290,7 +414,7 @@ def fixed_val_patches(pairs: list[Pair], cfg: dict, include_protection: bool = F
     rng = np.random.default_rng(cfg["seed"] + 1)
     centres = {p.page_id: _ink_centres(p) for p in pairs}
     # Half of the patches are centred on ink so validation reflects glyph quality, not paper.
-    vcfg = dict(cfg, batch=cfg["val_patches"], ink_patch_prob=0.5, augment=None)
+    vcfg = dict(cfg, batch=cfg["val_patches"], ink_patch_prob=0.5, augment=None, halftone_augment=None)
     return make_batch(pairs, centres, vcfg, rng, torch.device("cpu"),
                       include_protection=include_protection, include_holes=include_holes)
 
@@ -316,7 +440,7 @@ def evaluate_patches(model: RestorationNet, data, device: torch.device, cfg: dic
     psnr = lambda m: 10 * math.log10(1.0 / max(m, 1e-12))
     out = {"val_loss": float(loss), "val_l1": parts["l1"], "val_ssim": parts["ssim"],
            "val_psnr": psnr(mse), "input_psnr": psnr(base_mse)}
-    for key in ("grad", "stroke", "counter", "protect", "protect_chroma", "aux_mask"):
+    for key in ("grad", "stroke", "counter", "protect", "protect_chroma", "chroma", "aux_mask"):
         if key in parts:
             out[f"val_{key}"] = parts[key]
     return out
