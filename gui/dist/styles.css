@@ -198,8 +198,8 @@ button.active {
   flex: 1;
   overflow: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
   padding: 16px;
   cursor: grab;
   user-select: none;
@@ -214,6 +214,7 @@ button.active {
   background: #ffffff;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
   flex-shrink: 0;
+  margin: auto;
 }
 
 .compare-split-frame img {
@@ -265,6 +266,7 @@ button.active {
   align-items: flex-start;
   justify-content: center;
   flex-shrink: 0;
+  margin: auto;
 }
 
 .pane-frame {

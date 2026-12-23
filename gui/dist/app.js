@@ -1,6 +1,7 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-const { open: openDialog, save: saveDialog } = window.__TAURI__.dialog;
+const openDialog = (opts) => window.__TAURI__.dialog.open(opts);
+const saveDialog = (opts) => window.__TAURI__.dialog.save(opts);
 
 const SUPPORTED_EXT = [".pdf", ".png", ".jpg", ".jpeg"];
 
@@ -268,10 +269,10 @@ async function runExport(singlePage) {
         singlePage: singlePage ?? null,
       },
     });
-    state.lastExportPath = summary.outputPath;
+    state.lastExportPath = summary.output_path;
     el("progress-fill").style.width = "100%";
     el("btn-reveal").hidden = false;
-    setStatus(`書き出し完了 (${summary.processedPages} 頁, ${summary.elapsedMs} ms)`);
+    setStatus(`書き出し完了 (${summary.processed_pages} 頁, ${summary.elapsed_ms} ms)`);
   } catch (err) {
     showError(err);
     setStatus("書き出しを中断または失敗しました");
@@ -302,7 +303,11 @@ function wireSplitDragging() {
 
   divider.addEventListener("pointerdown", (ev) => {
     dragging = true;
-    divider.setPointerCapture(ev.pointerId);
+    try {
+      divider.setPointerCapture(ev.pointerId);
+    } catch {
+      // Synthetic PointerEvents in automated checks may not have an active pointer id.
+    }
     ev.stopPropagation();
   });
   window.addEventListener("pointermove", (ev) => {
@@ -468,6 +473,7 @@ async function init() {
     el("progress-fill").style.width = `${ratio}%`;
     setStatus(`[${p.current_page}/${p.total_pages}] ${p.phase}`);
   });
+  document.documentElement.dataset.appReady = "true";
 }
 
 init();

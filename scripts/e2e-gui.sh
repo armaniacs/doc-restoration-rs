@@ -24,6 +24,14 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   file "$APP_BUNDLE/Contents/MacOS/doc-restoration" | grep -q "Mach-O"
   [[ -s "$APP_BUNDLE/Contents/Resources/icon.icns" ]]
   file "$APP_BUNDLE/Contents/Resources/icon.icns" | grep -q "Mac OS X icon"
+
+  if [[ "${SKIP_GUI_SMOKE:-0}" != "1" ]]; then
+    SMOKE_REPORT="$(mktemp -t doc-restoration-smoke-report.XXXXXX.json)"
+    trap 'rm -f "$SMOKE_REPORT"' EXIT
+    echo "running automated Tauri WKWebView smoke..."
+    DOC_RESTORATION_SMOKE_REPORT="$SMOKE_REPORT" cargo run --offline -p doc-restoration-gui --features smoke --manifest-path "$ROOT_DIR/Cargo.toml"
+    python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["passed"], r; n = len(r["checks"]); ms = r["totalElapsedMs"]; print(f"smoke report OK: {n} checks, {ms} ms")' "$SMOKE_REPORT"
+  fi
 fi
 
 echo "e2e-gui: OK"
