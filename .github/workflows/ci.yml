@@ -42,6 +42,8 @@ jobs:
           components: clippy
       - name: Clippy (workspace including GUI)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (GUI smoke feature)
+        run: cargo clippy -p doc-restoration-gui --features smoke --all-targets -- -D warnings
       - name: Test (workspace including GUI)
         run: cargo test --workspace
       - name: Check zero-build frontend and shell scripts
@@ -58,5 +60,7 @@ jobs:
           components: clippy
       - name: Clippy (workspace including GUI)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy (GUI smoke feature)
+        run: cargo clippy -p doc-restoration-gui --features smoke --all-targets -- -D warnings
       - name: Test (workspace including GUI)
         run: cargo test --workspace

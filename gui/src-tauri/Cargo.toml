@@ -8,6 +8,10 @@ rust-version = "1.92"
 description = "Cross-platform Tauri v2 visual evaluation desktop GUI for doc-restoration"
 publish = false
 
+[features]
+default = []
+smoke = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -20,3 +24,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tempfile = "3"

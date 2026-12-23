@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 /dist/
+/gui/src-tauri/gen/
 /research/**/Cargo.lock
 
 # Local model weights and caches (never commit binary weights)

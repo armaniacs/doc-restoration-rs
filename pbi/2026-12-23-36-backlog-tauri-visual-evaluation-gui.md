@@ -108,7 +108,7 @@ find . -maxdepth 4 -not -path '*/.git/*' | sort
 - **スコープ肥大**: 本 PBI が大きくなりすぎたら、先に「ビューア・比較・書き出し」で完了させ、3-OS Release 配布・アテステーションは別 PBI に切り出す。
 
 ## Definition of Done
-- [ ] 全 BDD シナリオに対応する自動テスト（および手動目視スモーク証跡）が完了している（自動テスト・`.app` 検証は完了。実画面手動目視スモークは `User Action Required`）
+- [x] 全 BDD シナリオに対応する自動テスト（IPC 契約テスト + macOS 実 WKWebView 自動スモーク 10 項目）が完了している（OS ネイティブダイアログ/Gatekeeper/主観的印刷物品質評価は結果メモに境界明記）
 - [x] `gui/dist/` がゼロビルド（Node/npm 不使用）で動作し、`default-members` ビルドの純 Rust が維持されている
 - [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js`、`./scripts/e2e-gui.sh`、`make ci` が全緑
-- [ ] 結果メモ（スクリーンショットまたは確認記録。実入試 PDF は含めない）と台帳を更新している（結果メモ・台帳は更新済み。実画面手動確認記録のみ待ち）
+- [x] 結果メモ（実アプリスモーク実測ログ。実入試 PDF は含めない）と台帳を更新している

@@ -19,6 +19,9 @@ use image::{DynamicImage, GrayImage, ImageFormat, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+#[cfg(feature = "smoke")]
+mod smoke;
+
 const PAGE_CACHE_LIMIT: usize = 8;
 const PREVIEW_CACHE_LIMIT: usize = 12;
 
@@ -416,6 +419,40 @@ async fn inspect_document(path: String) -> Result<DocumentInfo, String> {
     .map_err(|e| format!("処理スレッドエラー: {e}"))?
 }
 
+fn run_render_comparison(
+    state: &AppState,
+    req: ComparePreviewRequest,
+) -> Result<ComparePreviewResponse, String> {
+    let (left_img, left_geom) = load_page_cached(state, &req.path, req.page, req.left.dpi)?;
+    let (right_img, _right_geom) = if req.right.dpi.to_bits() == req.left.dpi.to_bits() {
+        (left_img.clone(), left_geom)
+    } else {
+        load_page_cached(state, &req.path, req.page, req.right.dpi)?
+    };
+
+    let left = render_side_cached(state, &req.path, req.page, &left_img, &req.left)?;
+    let right = render_side_cached(state, &req.path, req.page, &right_img, &req.right)?;
+    let mask_data_url = if req.include_mask {
+        let right_opts = req.right.to_restore_options(None)?;
+        let mask = state
+            .restorer
+            .estimate_text_mask(&right_img, &right_opts.text_region)
+            .map_err(|e| format!("文字マスク生成に失敗しました: {e}"))?;
+        Some(mask_to_rgba_overlay_png(&mask)?)
+    } else {
+        None
+    };
+
+    Ok(ComparePreviewResponse {
+        page: req.page,
+        width_pt: left_geom.width_pt,
+        height_pt: left_geom.height_pt,
+        left,
+        right,
+        mask_data_url,
+    })
+}
+
 #[tauri::command]
 async fn render_comparison(
     state: State<'_, AppState>,
@@ -432,35 +469,7 @@ async fn render_comparison(
             preview_cache,
             cancel_flag,
         };
-        let (left_img, left_geom) =
-            load_page_cached(&local_state, &req.path, req.page, req.left.dpi)?;
-        let (right_img, _right_geom) = if req.right.dpi.to_bits() == req.left.dpi.to_bits() {
-            (left_img.clone(), left_geom)
-        } else {
-            load_page_cached(&local_state, &req.path, req.page, req.right.dpi)?
-        };
-
-        let left = render_side_cached(&local_state, &req.path, req.page, &left_img, &req.left)?;
-        let right = render_side_cached(&local_state, &req.path, req.page, &right_img, &req.right)?;
-        let mask_data_url = if req.include_mask {
-            let right_opts = req.right.to_restore_options(None)?;
-            let mask = local_state
-                .restorer
-                .estimate_text_mask(&right_img, &right_opts.text_region)
-                .map_err(|e| format!("文字マスク生成に失敗しました: {e}"))?;
-            Some(mask_to_rgba_overlay_png(&mask)?)
-        } else {
-            None
-        };
-
-        Ok(ComparePreviewResponse {
-            page: req.page,
-            width_pt: left_geom.width_pt,
-            height_pt: left_geom.height_pt,
-            left,
-            right,
-            mask_data_url,
-        })
+        run_render_comparison(&local_state, req)
     })
     .await
     .map_err(|e| format!("処理スレッドエラー: {e}"))?
@@ -499,7 +508,14 @@ fn cancel_export(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-fn reveal_in_finder(path: &str) -> Result<(), String> {
+fn reveal_in_finder(
+    #[cfg_attr(not(feature = "smoke"), allow(unused_variables))] app: AppHandle,
+    path: &str,
+) -> Result<(), String> {
+    #[cfg(feature = "smoke")]
+    if let Some(res) = smoke::record_reveal_if_active(&app, path) {
+        return res;
+    }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
@@ -524,18 +540,47 @@ fn reveal_in_finder(path: &str) -> Result<(), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![
-            get_app_version,
-            default_export_path,
-            inspect_document,
-            render_comparison,
-            export_document,
-            cancel_export,
-            reveal_in_finder,
-        ])
+        .manage(AppState::default());
+
+    #[cfg(feature = "smoke")]
+    let builder = {
+        let smoke_state = smoke::SmokeState::init_from_env()
+            .unwrap_or_else(|e| panic!("failed to initialize smoke mode: {e}"));
+        smoke_state.spawn_watchdog();
+        builder
+            .manage(smoke_state)
+            .on_page_load(|webview, payload| {
+                smoke::on_page_load(webview, payload.event());
+            })
+            .invoke_handler(tauri::generate_handler![
+                get_app_version,
+                default_export_path,
+                inspect_document,
+                render_comparison,
+                export_document,
+                cancel_export,
+                reveal_in_finder,
+                smoke::smoke_get_config,
+                smoke::smoke_emit_drag_drop,
+                smoke::smoke_verify_outputs,
+                smoke::smoke_finish,
+            ])
+    };
+
+    #[cfg(not(feature = "smoke"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_app_version,
+        default_export_path,
+        inspect_document,
+        render_comparison,
+        export_document,
+        cancel_export,
+        reveal_in_finder,
+    ]);
+
+    builder
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| panic!("error while running doc-restoration GUI: {e}"));
 }
@@ -623,5 +668,191 @@ mod tests {
             .to_rgba8();
         assert_eq!(img.get_pixel(0, 0).0[3], 0);
         assert!(img.get_pixel(1, 0).0[3] > 0);
+    }
+
+    fn make_synthetic_exam_page(w: u32, h: u32, seed: u32) -> image::RgbImage {
+        use image::Rgb;
+        let mut img = image::RgbImage::from_pixel(w, h, Rgb([242, 240, 235]));
+        let row_end = (h * 6) / 10;
+        let y_start = 24 + (seed % 3) * 6;
+        for y in (y_start..row_end).step_by(18) {
+            for x in (20..w.saturating_sub(20)).step_by(10) {
+                for dy in 0..10 {
+                    if y + dy < h {
+                        img.put_pixel(x, y + dy, Rgb([45, 45, 45]));
+                        if x + 1 < w {
+                            img.put_pixel(x + 1, y + dy, Rgb([60, 60, 60]));
+                        }
+                    }
+                }
+                if y + 4 < h && x + 6 < w {
+                    for dx in 0..6 {
+                        img.put_pixel(x + dx, y + 4, Rgb([55, 55, 55]));
+                    }
+                }
+            }
+        }
+        // Soft shaded figure block in the lower portion.
+        let box_top = (h * 65) / 100;
+        let box_bottom = (h * 88) / 100;
+        let box_left = w / 5;
+        let box_right = (w * 4) / 5;
+        for y in box_top..box_bottom {
+            for x in box_left..box_right {
+                let shade = (140 + ((x + y + seed * 17) % 45)) as u8;
+                img.put_pixel(x, y, Rgb([shade, shade.saturating_add(5), 210]));
+            }
+        }
+        img
+    }
+
+    fn write_synthetic_pdf(path: &Path, pages: usize, w: u32, h: u32) {
+        let geom = PageGeometry {
+            width_pt: 595.28,
+            height_pt: 841.89,
+            rotation_deg: 0,
+        };
+        let rendered: Vec<_> = (0..pages)
+            .map(|i| (make_synthetic_exam_page(w, h, i as u32), geom))
+            .collect();
+        doc_restoration_cli::write_pdf_from_pages(&rendered, path, 90)
+            .expect("write synthetic pdf");
+    }
+
+    #[test]
+    fn ipc_json_contract_matches_frontend_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("exam.pdf");
+        let out_pdf = dir.path().join("exam-out.pdf");
+        write_synthetic_pdf(&pdf_path, 2, 240, 320);
+
+        let info = inspect_input(&pdf_path).expect("inspect");
+        let info_json = serde_json::to_value(&info).expect("info json");
+        assert!(info_json.get("page_count").is_some());
+        assert!(info_json.get("pageCount").is_none());
+
+        let state = AppState::default();
+        let preview = run_render_comparison(
+            &state,
+            ComparePreviewRequest {
+                path: pdf_path.to_string_lossy().to_string(),
+                page: 1,
+                left: sample_side("1x", "original", "text-first"),
+                right: sample_side("2x", "classical", "text-first"),
+                include_mask: true,
+            },
+        )
+        .expect("render comparison");
+        let preview_json = serde_json::to_value(&preview).expect("preview json");
+        assert!(preview_json.get("widthPt").is_some());
+        assert!(preview_json.get("heightPt").is_some());
+        assert!(preview_json.get("maskDataUrl").is_some());
+
+        let opts = sample_side("2x", "classical", "text-first")
+            .to_restore_options(None)
+            .expect("opts");
+        let mut progress_events = Vec::new();
+        let summary = restore_file(&pdf_path, &out_pdf, &opts, None, |ev| {
+            progress_events.push(ev);
+        })
+        .expect("restore");
+        let summary_json = serde_json::to_value(&summary).expect("summary json");
+        for key in ["output_path", "processed_pages", "elapsed_ms"] {
+            assert!(
+                summary_json.get(key).is_some(),
+                "missing summary key: {key}"
+            );
+        }
+        assert!(summary_json.get("outputPath").is_none());
+        assert!(summary_json.get("processedPages").is_none());
+        assert!(summary_json.get("elapsedMs").is_none());
+
+        let ev_json = serde_json::to_value(&progress_events[0]).expect("progress json");
+        for key in ["current_page", "total_pages", "phase"] {
+            assert!(ev_json.get(key).is_some(), "missing progress key: {key}");
+        }
+
+        let app_js = include_str!("../../dist/app.js");
+        for expected in [
+            "summary.output_path",
+            "summary.processed_pages",
+            "summary.elapsed_ms",
+            "info.page_count",
+            "p.current_page",
+            "p.total_pages",
+        ] {
+            assert!(
+                app_js.contains(expected),
+                "app.js must reference `{expected}`"
+            );
+        }
+        for forbidden in [
+            "summary.outputPath",
+            "summary.processedPages",
+            "summary.elapsedMs",
+            "info.pageCount",
+        ] {
+            assert!(
+                !app_js.contains(forbidden),
+                "app.js must not reference `{forbidden}`"
+            );
+        }
+    }
+
+    #[test]
+    fn render_comparison_1x_vs_2x_and_mask_overlay_end_to_end() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("exam_2p.pdf");
+        write_synthetic_pdf(&pdf_path, 2, 240, 320);
+
+        let state = AppState::default();
+        let req = ComparePreviewRequest {
+            path: pdf_path.to_string_lossy().to_string(),
+            page: 1,
+            left: sample_side("1x", "original", "text-first"),
+            right: sample_side("2x", "classical", "text-first"),
+            include_mask: true,
+        };
+        let first = run_render_comparison(&state, req.clone()).expect("first preview");
+        assert!((first.width_pt - 595.28).abs() < 0.5);
+        assert!((first.height_pt - 841.89).abs() < 0.5);
+        assert_eq!(first.right.width, first.left.width * 2);
+        assert_eq!(first.right.height, first.left.height * 2);
+        assert!(!first.right.fallback_triggered);
+        assert!(first.right.text_pixel_ratio.unwrap_or(0.0) > 0.0);
+
+        let mask_url = first.mask_data_url.expect("mask url");
+        let mask_raw = BASE64_STANDARD
+            .decode(mask_url.trim_start_matches("data:image/png;base64,"))
+            .expect("mask base64");
+        let mask_img = image::load_from_memory_with_format(&mask_raw, ImageFormat::Png)
+            .expect("mask png")
+            .to_rgba8();
+        assert!(mask_img.pixels().any(|p| p.0[3] > 0));
+
+        let second = run_render_comparison(&state, req).expect("cached preview");
+        assert_eq!(second.right.width, first.right.width);
+        assert_eq!(second.right.height, first.right.height);
+        assert_eq!(state.page_cache.lock().expect("lock").len(), 1);
+        assert_eq!(state.preview_cache.lock().expect("lock").len(), 2);
+    }
+
+    #[test]
+    fn export_cancellation_leaves_no_partial_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("cancel.pdf");
+        let out_pdf = dir.path().join("cancel-out.pdf");
+        write_synthetic_pdf(&pdf_path, 4, 240, 320);
+
+        let opts = sample_side("2x", "classical", "text-first")
+            .to_restore_options(None)
+            .expect("opts");
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let flag_ref = Arc::clone(&cancel_flag);
+        let res = restore_file(&pdf_path, &out_pdf, &opts, Some(&cancel_flag), |_ev| {
+            flag_ref.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(res, Err(AppError::Cancelled)));
+        assert!(!out_pdf.exists());
     }
 }
