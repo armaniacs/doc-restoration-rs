@@ -89,6 +89,14 @@
       assert(metricsText.includes("物理寸法"), `metrics missing 物理寸法: ${metricsText}`);
       assert(metricsText.includes("文字領域比率"), `metrics missing 文字領域比率: ${metricsText}`);
       assert(el("fallback-notice").hidden, "fallback-notice should be hidden on synthetic exam page");
+      assert(
+        el("split-left-tag").textContent.includes("原本"),
+        `unexpected left badge: ${el("split-left-tag").textContent}`
+      );
+      assert(
+        el("split-right-tag").textContent.includes("古典"),
+        `unexpected right badge: ${el("split-right-tag").textContent}`
+      );
       return `file=synthetic_exam_2p.pdf, left=595x842, right=595x842`;
     });
 
@@ -156,7 +164,41 @@
         isVisible(el("split-mask-img")) && el("split-mask-img").naturalWidth > 0,
         "split-mask-img should be visible and loaded"
       );
-      return `divider=${afterLeft}, mask=${maskDims}`;
+
+      el("btn-diff").click();
+      await waitFor(
+        "diff overlay loaded",
+        () =>
+          isVisible(el("split-diff-img")) &&
+          el("split-diff-img").naturalWidth > 0 &&
+          el("metrics").textContent.includes("差分画素比率") &&
+          el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      el("btn-diff").click();
+      await waitFor(
+        "diff overlay hidden",
+        () => !isVisible(el("split-diff-img")) && el("status-text").textContent.startsWith("準備完了"),
+        5000
+      );
+
+      setSelect("right-strength", "crisp");
+      await waitFor(
+        "crisp preset applied",
+        () =>
+          el("split-right-tag").textContent.includes("くっきり") &&
+          el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      setSelect("right-strength", "standard");
+      await waitFor(
+        "standard preset restored",
+        () =>
+          el("split-right-tag").textContent.includes("標準") &&
+          el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      return `divider=${afterLeft}, mask=${maskDims}, diff=ok, preset=ok`;
     });
 
     await runCheck("scale_2x_physical_sync_zoom_and_pan", async () => {
@@ -197,6 +239,11 @@
       assert(
         vp.scrollWidth > vp.clientWidth && vp.scrollHeight > vp.clientHeight,
         `expected scrollable overflow at 400%: scroll=${vp.scrollWidth}x${vp.scrollHeight}, client=${vp.clientWidth}x${vp.clientHeight}`
+      );
+      const centerScrollAt400 = `${Math.round(vp.scrollLeft)},${Math.round(vp.scrollTop)}`;
+      assert(
+        vp.scrollLeft > 0 || vp.scrollTop > 0,
+        `expected center-preserving zoom to scroll into page center, got (${centerScrollAt400})`
       );
       vp.scrollLeft = 0;
       vp.scrollTop = 0;
@@ -245,7 +292,7 @@
       const fitBtn = document.querySelector('.zoom-btn[data-zoom="fit"]');
       fitBtn.click();
       await raf();
-      return `widths=${JSON.stringify(widths)}, pan=(${panX},${panY})`;
+      return `widths=${JSON.stringify(widths)}, center400=(${centerScrollAt400}), pan=(${panX},${panY})`;
     });
 
     await runCheck("page_navigation", async () => {

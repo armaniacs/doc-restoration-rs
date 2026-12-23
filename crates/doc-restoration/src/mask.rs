@@ -1,7 +1,7 @@
 use image::imageops::{resize, FilterType};
 use image::{GrayImage, Luma, Rgb, RgbImage};
 
-use crate::classical::{box_blur_f32, rgb_luma};
+use crate::classical::{box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma};
 use crate::types::{MaskStats, TextRegionConfig};
 
 fn saturation(p: [u8; 3]) -> f32 {
@@ -12,38 +12,6 @@ fn saturation(p: [u8; 3]) -> f32 {
     } else {
         f32::from(max_c - min_c) / f32::from(max_c)
     }
-}
-
-fn dilate_binary(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
-    if radius == 0 {
-        return src.to_vec();
-    }
-    let mut horiz = vec![0.0f32; width * height];
-    for y in 0..height {
-        let base = y * width;
-        for x in 0..width {
-            let lo = x.saturating_sub(radius);
-            let hi = (x + radius).min(width - 1);
-            let mut m = 0.0f32;
-            for kx in lo..=hi {
-                m = m.max(src[base + kx]);
-            }
-            horiz[base + x] = m;
-        }
-    }
-    let mut out = vec![0.0f32; width * height];
-    for y in 0..height {
-        let lo = y.saturating_sub(radius);
-        let hi = (y + radius).min(height - 1);
-        for x in 0..width {
-            let mut m = 0.0f32;
-            for ky in lo..=hi {
-                m = m.max(horiz[ky * width + x]);
-            }
-            out[y * width + x] = m;
-        }
-    }
-    out
 }
 
 /// Estimates a soft text probability mask (`0` = protect, `255` = prioritize text) and stats.
@@ -63,7 +31,7 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
     }
 
     let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
-    let bg = box_blur_f32(&lumas, w, h, 8);
+    let bg = estimate_paper_bg_f32(&lumas, w, h, 8);
     let mut seed = vec![0.0f32; total];
     let mut idx = 0usize;
     for y in 0..h {
@@ -87,14 +55,16 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
         }
     }
 
-    let dilated = dilate_binary(&seed, w, h, cfg.dilate_radius);
-    let soft = box_blur_f32(&dilated, w, h, cfg.feather_radius);
+    // Keep detected stroke cores at full weight (1.0) and feather only outward.
+    let core = dilate_max_f32(&seed, w, h, cfg.dilate_radius);
+    let expanded = dilate_max_f32(&core, w, h, cfg.feather_radius);
+    let halo = box_blur_f32(&expanded, w, h, cfg.feather_radius);
 
     let mut mask = GrayImage::new(w_u32, h_u32);
     let mut sum = 0.0f32;
     let mut count_high = 0usize;
-    for (&v, px) in soft.iter().zip(mask.pixels_mut()) {
-        let clamped = v.clamp(0.0, 1.0);
+    for ((&c, &h_val), px) in core.iter().zip(halo.iter()).zip(mask.pixels_mut()) {
+        let clamped = c.max(h_val).clamp(0.0, 1.0);
         sum += clamped;
         if clamped >= 0.5 {
             count_high += 1;
@@ -200,10 +170,20 @@ mod tests {
         assert_eq!(mask.dimensions(), img.dimensions());
         assert!(!stats.fallback_triggered);
         let text_avg = avg_mask(&mask, 8, 10, 52, 46);
-        let photo_avg = avg_mask(&mask, 74, 14, 108, 46);
+        let photo_avg = avg_mask(&mask, 78, 16, 106, 44);
         assert!(
-            text_avg > 0.35 && photo_avg < 0.10,
-            "expected text_avg > 0.35 and photo_avg < 0.10, got text={text_avg}, photo={photo_avg}"
+            text_avg > 0.70 && photo_avg == 0.0,
+            "expected text_avg > 0.70 and photo_avg == 0.0, got text={text_avg}, photo={photo_avg}"
+        );
+        assert_eq!(
+            mask.get_pixel(8, 14)[0],
+            255,
+            "detected text stroke core must stay at full weight 255"
+        );
+        assert_eq!(
+            mask.get_pixel(90, 30)[0],
+            0,
+            "saturated photo interior must remain protected at 0"
         );
     }
 

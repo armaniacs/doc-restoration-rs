@@ -25,6 +25,18 @@ impl ScaleMode {
     }
 }
 
+/// Preset strength levels for print-like deterministic classical restoration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClassicalPreset {
+    /// Gentle whitening and darkening for already clean scans.
+    Mild,
+    /// Balanced print-like contrast, whitening, and edge sharpening.
+    Standard,
+    /// Strong ink darkening and edge sharpening for lightly faded scans.
+    Crisp,
+}
+
 /// Parameters for print-like deterministic classical restoration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassicalConfig {
@@ -36,19 +48,42 @@ pub struct ClassicalConfig {
     pub sharpen_amount: f32,
     /// Luma delta deadzone to suppress flat paper noise amplification (`0.0..=0.5`).
     pub noise_deadzone: f32,
-    /// Local box-blur radius for background estimation (`1..=64`).
+    /// Local radius for paper background estimation (`1..=64`).
     pub blur_radius: usize,
+}
+
+impl ClassicalConfig {
+    /// Returns tuned parameters for the selected print-like restoration preset.
+    pub fn from_preset(preset: ClassicalPreset) -> Self {
+        match preset {
+            ClassicalPreset::Mild => Self {
+                whiten_strength: 0.45,
+                darken_strength: 0.45,
+                sharpen_amount: 0.80,
+                noise_deadzone: 0.025,
+                blur_radius: 12,
+            },
+            ClassicalPreset::Standard => Self {
+                whiten_strength: 0.70,
+                darken_strength: 0.70,
+                sharpen_amount: 1.35,
+                noise_deadzone: 0.015,
+                blur_radius: 12,
+            },
+            ClassicalPreset::Crisp => Self {
+                whiten_strength: 0.88,
+                darken_strength: 0.90,
+                sharpen_amount: 1.90,
+                noise_deadzone: 0.010,
+                blur_radius: 14,
+            },
+        }
+    }
 }
 
 impl Default for ClassicalConfig {
     fn default() -> Self {
-        Self {
-            whiten_strength: 0.45,
-            darken_strength: 0.55,
-            sharpen_amount: 0.75,
-            noise_deadzone: 0.03,
-            blur_radius: 8,
-        }
+        Self::from_preset(ClassicalPreset::Standard)
     }
 }
 
@@ -168,8 +203,8 @@ pub struct TextRegionConfig {
 impl Default for TextRegionConfig {
     fn default() -> Self {
         Self {
-            contrast_threshold: 0.08,
-            edge_threshold: 0.10,
+            contrast_threshold: 0.06,
+            edge_threshold: 0.06,
             chroma_threshold: 0.18,
             dilate_radius: 2,
             feather_radius: 3,

@@ -4,6 +4,7 @@ const openDialog = (opts) => window.__TAURI__.dialog.open(opts);
 const saveDialog = (opts) => window.__TAURI__.dialog.save(opts);
 
 const SUPPORTED_EXT = [".pdf", ".png", ".jpg", ".jpeg"];
+const STRENGTH_LABELS = { mild: "弱", standard: "標準", crisp: "くっきり" };
 
 const state = {
   path: null,
@@ -11,6 +12,7 @@ const state = {
   page: 1,
   viewMode: "split", // "split" | "side"
   showMask: false,
+  showDiff: false,
   zoom: "fit", // "fit" | 1 | 2 | 4
   splitRatio: 0.5,
   physWidthPt: 595,
@@ -54,6 +56,7 @@ function collectSideOptions(prefix) {
   return {
     scale: el(`${prefix}-scale`).value,
     method,
+    strength: el(`${prefix}-strength`).value,
     modelPath: method === "onnx" ? modelPath : null,
     expectedSha256: null,
     region: el(`${prefix}-region`).value,
@@ -64,19 +67,44 @@ function collectSideOptions(prefix) {
   };
 }
 
+function formatSideBadge(side, opts) {
+  if (opts.method === "original") {
+    return `${side}: 原本 ${opts.scale}`;
+  }
+  if (opts.method === "classical") {
+    const label = STRENGTH_LABELS[opts.strength] ?? "標準";
+    return `${side}: 古典 ${opts.scale} (${label})`;
+  }
+  return `${side}: ONNX ${opts.scale}`;
+}
+
+function updateSideBadges(left, right) {
+  const leftLabel = formatSideBadge("A", left);
+  const rightLabel = formatSideBadge("B", right);
+  el("split-left-tag").textContent = leftLabel;
+  el("split-right-tag").textContent = rightLabel;
+  el("side-left-tag").textContent = leftLabel;
+  el("side-right-tag").textContent = rightLabel;
+}
+
 function syncModelRows() {
   el("left-model-row").hidden = el("left-method").value !== "onnx";
   el("right-model-row").hidden = el("right-method").value !== "onnx";
+  el("left-strength-row").hidden = el("left-method").value !== "classical";
+  el("right-strength-row").hidden = el("right-method").value !== "classical";
 }
 
 function updateModeButtons() {
   el("mode-split").classList.toggle("active", state.viewMode === "split");
   el("mode-side").classList.toggle("active", state.viewMode === "side");
   el("btn-mask").classList.toggle("active", state.showMask);
+  el("btn-diff").classList.toggle("active", state.showDiff);
   el("split-frame").hidden = state.viewMode !== "split";
   el("side-wrap").hidden = state.viewMode !== "side";
   el("split-mask-img").hidden = !state.showMask;
   el("side-mask-img").hidden = !state.showMask;
+  el("split-diff-img").hidden = !state.showDiff;
+  el("side-diff-img").hidden = !state.showDiff;
 }
 
 function applySplitDivider() {
@@ -85,8 +113,25 @@ function applySplitDivider() {
   el("split-divider").style.left = `${pct}%`;
 }
 
-function applyPhysicalFrameSize() {
+function applyPhysicalFrameSize(anchor = null) {
   const viewport = el("viewer-viewport");
+  const prevScrollW = viewport.scrollWidth;
+  const prevScrollH = viewport.scrollHeight;
+  const hadOverflow =
+    prevScrollW > viewport.clientWidth + 2 || prevScrollH > viewport.clientHeight + 2;
+  const cx = anchor
+    ? anchor.normX
+    : hadOverflow
+      ? (viewport.scrollLeft + viewport.clientWidth / 2) / Math.max(1, prevScrollW)
+      : 0.5;
+  const cy = anchor
+    ? anchor.normY
+    : hadOverflow
+      ? (viewport.scrollTop + viewport.clientHeight / 2) / Math.max(1, prevScrollH)
+      : 0.5;
+  const screenX = anchor ? anchor.screenX : viewport.clientWidth / 2;
+  const screenY = anchor ? anchor.screenY : viewport.clientHeight / 2;
+
   const availW = Math.max(200, viewport.clientWidth - 40);
   const availH = Math.max(200, viewport.clientHeight - 40);
   const aspect = state.physWidthPt / Math.max(1, state.physHeightPt);
@@ -115,6 +160,14 @@ function applyPhysicalFrameSize() {
     node.style.height = `${Math.max(40, Math.round(frameH))}px`;
   }
   applySplitDivider();
+
+  if (state.zoom === "fit") {
+    viewport.scrollLeft = 0;
+    viewport.scrollTop = 0;
+  } else {
+    viewport.scrollLeft = Math.max(0, Math.round(cx * viewport.scrollWidth - screenX));
+    viewport.scrollTop = Math.max(0, Math.round(cy * viewport.scrollHeight - screenY));
+  }
 }
 
 function updateMetrics(resp) {
@@ -127,6 +180,9 @@ function updateMetrics(resp) {
   ];
   if (resp.right.textPixelRatio !== null && resp.right.textPixelRatio !== undefined) {
     lines.push(`文字領域比率: ${(resp.right.textPixelRatio * 100).toFixed(1)}%`);
+  }
+  if (resp.diffChangedRatio !== null && resp.diffChangedRatio !== undefined) {
+    lines.push(`差分画素比率: ${(resp.diffChangedRatio * 100).toFixed(1)}%`);
   }
   for (const text of lines) {
     const span = document.createElement("span");
@@ -204,6 +260,7 @@ async function refreshPreview() {
         left,
         right,
         includeMask: state.showMask,
+        includeDiff: state.showDiff,
       },
     });
     if (reqId !== state.previewSeq) {
@@ -219,6 +276,11 @@ async function refreshPreview() {
       el("split-mask-img").src = resp.maskDataUrl;
       el("side-mask-img").src = resp.maskDataUrl;
     }
+    if (resp.diffDataUrl) {
+      el("split-diff-img").src = resp.diffDataUrl;
+      el("side-diff-img").src = resp.diffDataUrl;
+    }
+    updateSideBadges(left, right);
     applyPhysicalFrameSize();
     updateModeButtons();
     updateMetrics(resp);
@@ -400,24 +462,53 @@ async function init() {
     updateModeButtons();
     refreshPreview();
   });
+  el("btn-diff").addEventListener("click", () => {
+    state.showDiff = !state.showDiff;
+    updateModeButtons();
+    refreshPreview();
+  });
+
+  function syncZoomButtons() {
+    for (const b of document.querySelectorAll(".zoom-btn")) {
+      const target = b.dataset.zoom === "fit" ? "fit" : Number(b.dataset.zoom);
+      b.classList.toggle("active", target === state.zoom);
+    }
+  }
 
   for (const btn of document.querySelectorAll(".zoom-btn")) {
     btn.addEventListener("click", () => {
       state.zoom = btn.dataset.zoom === "fit" ? "fit" : Number(btn.dataset.zoom);
-      for (const b of document.querySelectorAll(".zoom-btn")) {
-        b.classList.toggle("active", b === btn);
-      }
+      syncZoomButtons();
       applyPhysicalFrameSize();
     });
   }
+
+  el("viewer-viewport").addEventListener("dblclick", (ev) => {
+    if (ev.target.closest("#split-divider")) return;
+    const viewport = el("viewer-viewport");
+    const rect = viewport.getBoundingClientRect();
+    const screenX = ev.clientX - rect.left;
+    const screenY = ev.clientY - rect.top;
+    const anchor = {
+      normX: (viewport.scrollLeft + screenX) / Math.max(1, viewport.scrollWidth),
+      normY: (viewport.scrollTop + screenY) / Math.max(1, viewport.scrollHeight),
+      screenX,
+      screenY,
+    };
+    state.zoom = state.zoom === "fit" ? 2 : state.zoom === 2 ? 4 : "fit";
+    syncZoomButtons();
+    applyPhysicalFrameSize(anchor);
+  });
 
   for (const id of [
     "left-method",
     "left-scale",
     "left-region",
+    "left-strength",
     "right-method",
     "right-scale",
     "right-region",
+    "right-strength",
     "opt-dpi",
     "opt-quality",
   ]) {

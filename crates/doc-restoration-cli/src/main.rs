@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use doc_restoration::ScaleMode;
+use doc_restoration::{ClassicalConfig, ClassicalPreset, ScaleMode};
 use doc_restoration_cli::{
     compare_file, inspect_input, parse_compare_methods, restore_file, AppError, MethodChoice,
     RegionChoice, RestoreOptions,
@@ -60,6 +60,23 @@ impl From<CliRegion> for RegionChoice {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliStrength {
+    Mild,
+    Standard,
+    Crisp,
+}
+
+impl From<CliStrength> for ClassicalPreset {
+    fn from(v: CliStrength) -> Self {
+        match v {
+            CliStrength::Mild => ClassicalPreset::Mild,
+            CliStrength::Standard => ClassicalPreset::Standard,
+            CliStrength::Crisp => ClassicalPreset::Crisp,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Inspect page count, physical dimensions (pt), embedded image size, and estimated DPI.
@@ -88,6 +105,8 @@ enum Commands {
         overlap: usize,
         #[arg(long, value_enum, default_value = "text-first")]
         region: CliRegion,
+        #[arg(long, value_enum, default_value = "standard")]
+        strength: CliStrength,
         #[arg(long)]
         pages: Option<String>,
         #[arg(long, default_value_t = 150.0)]
@@ -107,6 +126,8 @@ enum Commands {
         scale: CliScale,
         #[arg(long, value_enum, default_value = "text-first")]
         region: CliRegion,
+        #[arg(long, value_enum, default_value = "standard")]
+        strength: CliStrength,
         #[arg(long = "tile-size", default_value_t = 256)]
         tile_size: usize,
         #[arg(long, default_value_t = 16)]
@@ -161,6 +182,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             tile_size,
             overlap,
             region,
+            strength,
             pages,
             dpi,
             jpeg_quality,
@@ -186,6 +208,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
                 scale: scale.into(),
                 method: method_choice,
                 region: region.into(),
+                classical: ClassicalConfig::from_preset(strength.into()),
                 dpi,
                 jpeg_quality,
                 pages,
@@ -214,6 +237,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             methods,
             scale,
             region,
+            strength,
             tile_size,
             overlap,
             pages,
@@ -223,6 +247,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             let opts = RestoreOptions {
                 scale: scale.into(),
                 region: region.into(),
+                classical: ClassicalConfig::from_preset(strength.into()),
                 dpi,
                 pages,
                 ..RestoreOptions::default()
