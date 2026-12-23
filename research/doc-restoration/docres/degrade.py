@@ -21,6 +21,13 @@ NEUTRAL = {
 FAMILIES: dict[str, dict[str, tuple[float, float]]] = {
     "blur-lowres": {"blur_sigma": (0.6, 2.0), "downscale": (1.5, 3.0)},
     "motion-fade": {"motion_length_px": (2.0, 6.0), "fade": (0.1, 0.4)},
+    "faded-scan": {
+        "blur_sigma": (0.4, 1.4),
+        "downscale": (1.1, 2.0),
+        "fade": (0.18, 0.45),
+        "noise_sigma": (2.0, 10.0),
+        "jpeg_quality": (55.0, 88.0),
+    },
     "illum-noise": {"illumination": (0.1, 0.35), "noise_sigma": (4.0, 20.0)},
     "jpeg-rotate": {"jpeg_quality": (35.0, 75.0), "rotation_deg": (-2.0, 2.0)},
 }

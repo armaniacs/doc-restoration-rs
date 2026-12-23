@@ -1,4 +1,4 @@
-"""Train the restoration network from scratch on the synthetic train split.
+"""Train the 1x/2x restoration network from scratch on the synthetic train split.
 
 Only train (fitting) and val (model selection) are read; the data loader refuses test.
 Requires the training extras (torch). Run: python -m docres.train --config C --dataset D --out O
@@ -18,7 +18,7 @@ import torch
 import torch.nn.functional as F
 
 from . import GENERATOR_VERSION
-from .data import Pair, load_pairs, sample_patch
+from .data import Pair, crop_aligned_patch, load_pairs, sample_patch_with_protection
 from .fonts import sha256_file
 from .model import ModelConfig, RestorationNet, count_parameters
 
@@ -44,6 +44,8 @@ def load_config(path: Path) -> dict:
         raise TrainConfigError("steps and batch must be positive")
     if cfg["device"] not in ("auto", "cpu", "mps"):
         raise TrainConfigError("device must be auto, cpu or mps")
+    if cfg["model"].get("scale", 1) not in (1, 2):
+        raise TrainConfigError("model.scale must be 1 or 2")
     return cfg
 
 
@@ -108,10 +110,19 @@ def stroke_loss(pred: torch.Tensor, target: torch.Tensor, iterations: int = 6, e
     return 1.0 - 2.0 * t_prec * t_sens / (t_prec + t_sens)
 
 
-def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: dict) -> tuple[torch.Tensor, dict]:
-    # Ink pixels are a small share of a page; upweighting them keeps the model from settling on
-    # a blank-paper solution that already scores well on plain L1.
-    weight = 1.0 + cfg["ink_weight"] * ink.unsqueeze(1)
+def _dilate_mask(mask: torch.Tensor, radius: int) -> torch.Tensor:
+    if radius <= 0:
+        return mask
+    return F.max_pool2d(mask, kernel_size=2 * radius + 1, stride=1, padding=radius)
+
+
+def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: dict,
+            protection: torch.Tensor | None = None,
+            mask_logits: torch.Tensor | None = None) -> tuple[torch.Tensor, dict]:
+    # Ink pixels (optionally dilated to include stroke halos) are upweighted so the model
+    # prioritizes crisp print-like characters over flat paper.
+    text_mask = _dilate_mask(ink.unsqueeze(1), int(cfg.get("ink_dilate", 0)))
+    weight = 1.0 + cfg["ink_weight"] * text_mask
     l1 = (weight * (pred - target).abs()).mean()
     ssim = ssim_loss_map(pred, target)
     total = l1 + cfg["ssim_weight"] * (1.0 - ssim)
@@ -124,6 +135,17 @@ def loss_fn(pred: torch.Tensor, target: torch.Tensor, ink: torch.Tensor, cfg: di
         stroke = stroke_loss(pred, target)
         total = total + cfg["stroke_weight"] * stroke
         parts["stroke"] = float(stroke.detach())
+    protect_weight = float(cfg.get("protect_weight", 0.0))
+    if protection is not None and protect_weight > 0:
+        pm = protection.unsqueeze(1)
+        prot = (pm * (pred - target).abs()).sum() / (pm.sum() + 1e-6)
+        total = total + protect_weight * prot
+        parts["protect"] = float(prot.detach())
+    aux_mask_weight = float(cfg.get("aux_mask_weight", 0.0))
+    if mask_logits is not None and aux_mask_weight > 0:
+        aux_bce = F.binary_cross_entropy_with_logits(mask_logits, text_mask.clamp(0.0, 1.0))
+        total = total + aux_mask_weight * aux_bce
+        parts["aux_mask"] = float(aux_bce.detach())
     return total, parts
 
 
@@ -152,48 +174,60 @@ def photometric_augment(deg: np.ndarray, cfg: dict, rng: np.random.Generator) ->
 
 
 def make_batch(pairs: list[Pair], centres: dict[str, np.ndarray], cfg: dict, rng: np.random.Generator,
-               device: torch.device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+               device: torch.device, include_protection: bool = False):
     size = cfg["patch"]
-    xs, ys, inks = [], [], []
+    scale = int(cfg["model"].get("scale", 1))
+    xs, ys, inks, prots = [], [], [], []
     for _ in range(cfg["batch"]):
         pair = pairs[int(rng.integers(len(pairs)))]
-        h, w, _ = pair.clean.shape
+        h_lr, w_lr, _ = pair.degraded.shape
         pts = centres[pair.page_id]
         if len(pts) and rng.random() < cfg["ink_patch_prob"]:
-            cy, cx = pts[int(rng.integers(len(pts)))]
-            y = int(np.clip(cy - size // 2, 0, h - size))
-            x = int(np.clip(cx - size // 2, 0, w - size))
-            sl = (slice(y, y + size), slice(x, x + size))
-            deg, clean, ink = (pair.degraded[sl].transpose(2, 0, 1), pair.clean[sl].transpose(2, 0, 1), pair.ink[sl])
+            cy_hr, cx_hr = pts[int(rng.integers(len(pts)))]
+            y = int(np.clip(cy_hr // scale - size // 2, 0, h_lr - size))
+            x = int(np.clip(cx_hr // scale - size // 2, 0, w_lr - size))
+            deg, clean, ink, prot = crop_aligned_patch(pair, y, x, size, scale)
         else:
-            deg, clean, ink = sample_patch(pair, size, rng)
+            deg, clean, ink, prot = sample_patch_with_protection(pair, size, rng, scale)
         xs.append(photometric_augment(deg, cfg, rng))
         ys.append(clean)
         inks.append(ink.astype(np.float32))
+        prots.append(prot.astype(np.float32))
     to = lambda a: torch.from_numpy(np.stack(a)).to(device)
+    if include_protection:
+        return to(xs), to(ys), to(inks), to(prots)
     return to(xs), to(ys), to(inks)
 
 
-def fixed_val_patches(pairs: list[Pair], cfg: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+def fixed_val_patches(pairs: list[Pair], cfg: dict, include_protection: bool = False):
     rng = np.random.default_rng(cfg["seed"] + 1)
     centres = {p.page_id: _ink_centres(p) for p in pairs}
     # Half of the patches are centred on ink so validation reflects glyph quality, not paper.
     vcfg = dict(cfg, batch=cfg["val_patches"], ink_patch_prob=0.5, augment=None)
-    return make_batch(pairs, centres, vcfg, rng, torch.device("cpu"))
+    return make_batch(pairs, centres, vcfg, rng, torch.device("cpu"), include_protection=include_protection)
 
 
 def evaluate_patches(model: RestorationNet, data, device: torch.device, cfg: dict) -> dict:
-    x, y, ink = (t.to(device) for t in data)
+    if len(data) == 4:
+        x, y, ink, prot = (t.to(device) for t in data)
+    else:
+        x, y, ink = (t.to(device) for t in data)
+        prot = None
     model.eval()
     with torch.no_grad():
-        pred = model(x)
-        loss, parts = loss_fn(pred, y, ink, cfg)
+        pred, mask_logits = model.forward_with_aux(x)
+        loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits)
         mse = float(((pred - y) ** 2).mean())
-        base_mse = float(((x - y) ** 2).mean())
+        ref_in = x if x.shape[-2:] == y.shape[-2:] else F.interpolate(x, size=y.shape[-2:], mode="nearest")
+        base_mse = float(((ref_in - y) ** 2).mean())
     model.train()
     psnr = lambda m: 10 * math.log10(1.0 / max(m, 1e-12))
-    return {"val_loss": float(loss), "val_l1": parts["l1"], "val_ssim": parts["ssim"],
-            "val_psnr": psnr(mse), "input_psnr": psnr(base_mse)}
+    out = {"val_loss": float(loss), "val_l1": parts["l1"], "val_ssim": parts["ssim"],
+           "val_psnr": psnr(mse), "input_psnr": psnr(base_mse)}
+    for key in ("grad", "stroke", "protect", "aux_mask"):
+        if key in parts:
+            out[f"val_{key}"] = parts[key]
+    return out
 
 
 def _git_commit() -> str:
@@ -212,12 +246,12 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
     torch.manual_seed(cfg["seed"])
     rng = np.random.default_rng(cfg["seed"])
     device = pick_device(cfg["device"])
-    train_pairs = load_pairs(dataset, "train")
-    val_pairs = load_pairs(dataset, "val")
-    centres = {p.page_id: _ink_centres(p) for p in train_pairs}
-    val_data = fixed_val_patches(val_pairs, cfg)
-
     model_cfg = ModelConfig.from_json(cfg["model"])
+    train_pairs = load_pairs(dataset, "train", scale=model_cfg.scale)
+    val_pairs = load_pairs(dataset, "val", scale=model_cfg.scale)
+    centres = {p.page_id: _ink_centres(p) for p in train_pairs}
+    val_data = fixed_val_patches(val_pairs, cfg, include_protection=True)
+
     model = RestorationNet(model_cfg).to(device).train()
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg.get("weight_decay", 0.0))
     warmup = max(int(cfg["steps"] * 0.03), 1)
@@ -231,6 +265,8 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
         "git_commit": _git_commit(),
         "torch": torch.__version__,
         "device": str(device),
+        "scale": model_cfg.scale,
+        "aux_mask_head": model_cfg.aux_mask_head,
         "train_pages": len(train_pairs),
         "val_pages": len(val_pairs),
         "parameters": count_parameters(model),
@@ -248,8 +284,9 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
     start = time.time()
     last_val = {}
     for step in range(1, cfg["steps"] + 1):
-        x, y, ink = make_batch(train_pairs, centres, cfg, rng, device)
-        loss, parts = loss_fn(model(x), y, ink, cfg)
+        x, y, ink, prot = make_batch(train_pairs, centres, cfg, rng, device, include_protection=True)
+        pred, mask_logits = model.forward_with_aux(x)
+        loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits)
         if not torch.isfinite(loss):
             raise RuntimeError(f"non-finite loss at step {step}")
         opt.zero_grad(set_to_none=True)
@@ -262,6 +299,9 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
             last_val = evaluate_patches(model, val_data, device, cfg)
             record.update(last_val)
             record["elapsed_s"] = round(time.time() - start, 1)
+            print(f"[step {step}/{cfg['steps']}] val_loss={last_val['val_loss']:.4f} "
+                  f"val_psnr={last_val['val_psnr']:.2f} (in={last_val['input_psnr']:.2f}) "
+                  f"elapsed={record['elapsed_s']}s", flush=True)
             if last_val["val_loss"] < best:
                 best = last_val["val_loss"]
                 save("ckpt_best.pt", step, last_val)

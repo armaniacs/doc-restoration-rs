@@ -1,0 +1,198 @@
+# PBI-37 結果メモ: 印刷物品質・文字優先の 1x/2x モデル再設計・学習・自動安全ガード評価
+
+- 実施日: 2026-12-23
+- 対象 PBI: [2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md](2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md)
+- ベースコミット: `c76842ac71e3221b0c32cd8a5ab03d9e18b84bfd`
+- 判定: **条件付き候補あり・オーナー実スキャン目視最終判定待ち（PBI-25 は HOLD 維持）**
+- 成果物保管先（リポジトリ外・未コミット）: `/tmp/docres-pbi37/`
+
+> 補足: モデル重み（`.pt`, `.onnx`）、合成データセット、比較 PNG、および実スキャン画像は一切 git 管理下へ置いていない。
+
+## 1. 実行環境とライセンス・データ来歴
+
+### 実行環境
+- OS / Arch: `macOS-27.2.1-arm64-arm-64bit`（Apple M1 MPS で学習、CPU で `tract-onnx` / CLI / OCR 評価）
+- Python / 主要依存: Python `3.12.11`, NumPy `2.3.1`, Pillow `11.3.0`, FreeType `2.13.3`, PyTorch `2.11.0`
+- 推論ランタイム: `tract-onnx 0.23.11`（`docres-tract-harness` および `doc-restoration` CLI リリースビルド）
+- 副次 OCR 評価器: `pdfukei-orono-tiny / tiny / pdfukei 0.9.9`
+- 事前学習重み: **未使用（`none (random initialisation)`）**
+- テキスト条件付き再描画（パターン④）: **非採用（未実装・禁止維持）**
+
+### 使用フォント（固定コミット・SHA-256 検証済み・非同梱）
+Google Fonts 固定コミット `6ce172f74aa355ea43eb964fa4a91570a4d3064d` から取得し、`NOTICE` とデータセット `manifest.json` に記録。
+
+| フォント ID | ライセンス | フォント SHA-256 | LICENSE SHA-256 |
+| --- | --- | --- | --- |
+| `biz-udpgothic-regular` | OFL-1.1 | `258d7156c165f2ff774b6efee637c22c3b950de0d8a10e501137061bc8085d01` | `e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc` |
+| `biz-udpmincho-regular` | OFL-1.1 | `dbcea04578ac1e9d3484525e870ce491bd04361768f4d2ba4b827d96e20f891d` | `ef0ed524b3bd012f37015e986809eed6f67905456ebfc1ebd7fcc2765282ee01` |
+
+### 合成データセット（`/tmp/docres-pbi37/dataset`）
+- `manifest.json` SHA-256: `44e596824038a5efcedea6b3c4272c8ae8b9fb213a5491ecb76ad616225ab5a9`
+- スキーマ / バージョン: `docres.manifest/1`, generator `0.1.0`
+- 生成ライセンス: コード `MIT OR Apache-2.0` / 生成データ `Apache-2.0`
+- 分割・件数・解像度:
+  - `train`: 120 頁（seed `370000`〜`370119`, families: `blur-lowres`, `motion-fade`, `second-order-mild`, `faded-scan`）
+  - `val`: 20 頁（seed `1000370000`〜`1000370019`, families: `illum-noise`, `second-order-mid`）
+  - `test`: 20 頁（seed `2000370000`〜`2000370019`, families: `jpeg-rotate`, `second-order-full`, **封印維持・未読**）
+  - テンプレート: `h-body`, `h-heading`, `h-red`, `mixed-ruby`, `v-body`（明朝・ゴシックを頁ごとに交互配置）
+  - 寸法: `640x960` px（150 DPI 相当）、2x 学習用 LR は厳密 2x2 area average による位置ズレゼロ縮小（`degraded_lr/`）
+- 追加要素: 入試風オリジナル短文 4 件（分数・数式記号・括弧・ルビ・濁点/半濁点・句読点）を `layout.py` へ追加し、`degrade.py` へ薄インク系 `faded-scan` ファミリを追加。
+- `docres audit /tmp/docres-pbi37/dataset`: **PASS（exit 0）**
+
+## 2. 実装変更サマリ（`research/doc-restoration/` および `NOTICE`）
+
+- データ生成・検証: `fonts.py`（明朝追加）, `layout.py`（入試風短文）, `degrade.py`（`faded-scan`）, `schema.py`（`degraded_lr_png`）, `generate.py`（複数フォント交互・2x area 縮小・`faded-scan` を `SPLIT_FAMILIES["train"]` 末尾追加）, `cli.py`（`--fonts`/`--scale`/`--input-key`）, `NOTICE`
+- 学習・損失・モデル: `data.py`（保護マスク連動パッチ抽出・scale 1/2）, `model.py`（ゼロシフト 2x skip + `PixelShuffle(2)` + パターン③ `mask_head`）, `train.py`（パターン② 文字画素/エッジ/ストローク/保護重み付け損失 + `aux_mask_weight` + 2x nearest 基準 PSNR）, `export.py`（`[1,3,tile*scale,tile*scale]` 検査と監査 JSON 拡張）, `tiling.py` / `infer.py`（scale 1/2・`input_key` 対応）
+- 多フォント H3 評価: `tools/glyph_fidelity.py`（`manifest["fonts"]` 全フォントのテンプレート照合）
+- 学習設定: `configs/pbi37-1x-textfirst.json`, `configs/pbi37-1x-auxmask.json`, `configs/pbi37-2x-textfirst.json`
+- テスト: `tests/test_pbi37_textfirst.py`（2x 整合、損失勾配比率、ゼロ/全 1 マスク NaN 回避、明朝マニフェスト、煙テスト）
+- Rust クレート・GUI コード: **変更なし**
+
+## 3. 学習済みモデルと ONNX 監査結果
+
+全 3 モデルとも `seed=37`, `steps=1800`, `batch=16`, `lr=0.002`, `weight_decay=0.0001`, `ink_weight=6.0`, `ink_dilate=1`, `ssim_weight=0.2`, `grad_weight=0.5`, `stroke_weight=0.15`, `protect_weight=1.5`, `ink_patch_prob=0.75`, `augment={prob:0.6, illumination_max:0.22, noise_sigma_max:12.0}` で学習（`1x-auxmask` のみ `aux_mask_head=true`, `aux_mask_weight=0.15`）。
+
+| モデル名 | 設定 | パラメータ | 学習時間 | best val_loss (step 1800) | val_psnr (in->out) | val_ssim | val_stroke | val_grad | val_protect | val_aux_mask |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `pbi37-1x-textfirst` | width 24, blocks [1,1,2], scale 1, patch 128 | 178,443 | 549.7 s | 0.5473 | 18.77 -> 23.11 dB | 0.8455 | 0.3005 | 0.3537 | 0.1172 | - |
+| `pbi37-1x-auxmask` | width 24, blocks [1,1,2], scale 1, patch 128, aux | 178,468 | 534.3 s | 0.6088 | 18.77 -> 23.01 dB | 0.8036 | 0.3316 | 0.3558 | 0.1178 | 0.3129 |
+| `pbi37-2x-textfirst` | width 20, blocks [1,1,2], scale 2, patch 64 | 139,379 | 267.5 s | 0.5805 | 18.13 -> 22.68 dB | 0.8734 | 0.2970 | 0.3969 | 0.1203 | - |
+
+### ONNX ファイル（`/tmp/docres-pbi37/models/`、opset 17、静的形状）
+
+GUI（`gui/dist/app.js:68`）は `tileSize: 256` 固定のため、`pbi37-2x-textfirst` の `ckpt_best.pt` から `--tile 256` 版（`pbi37-2x-textfirst-t256.onnx`）も追加書き出しし、リリース CLI での推論動作（`val-0003.png` 382 ms）を確認済み。
+
+| ファイル名 | サイズ (B) | 入出力形状 | ノード数 | 演算子 | SHA-256 |
+| --- | ---: | --- | ---: | --- | --- |
+| `pbi37-1x-textfirst.onnx` | 721,876 | `[1,3,256,256]` -> `[1,3,256,256]` | 42 | Add, Clip, Conv, DepthToSpace, Relu | `9c2cf8f81a484d0c12eec2394504efb4d972536f9991876c081dd6f13697a3a0` |
+| `pbi37-1x-auxmask.onnx` | 722,490 | `[1,3,256,256]` -> `[1,3,256,256]` | 45 | Add, Clip, Conv, DepthToSpace, Mul, Relu, Sigmoid | `7dbdd3377920ad61f79be0b316f52bda89254c9b94b5f849275a8061a2f7b693` |
+| `pbi37-2x-textfirst.onnx` | 567,351 | `[1,3,128,128]` -> `[1,3,256,256]` | 47 | Add, Clip, Conv, DepthToSpace, Relu | `6c44881248c91dbca460b9b39bd9c61b0f7a51fa7716b49445bf9e7d0c133f3c` |
+| `pbi37-2x-textfirst-t256.onnx` | 567,379 | `[1,3,256,256]` -> `[1,3,512,512]` | 47 | Add, Clip, Conv, DepthToSpace, Relu | `67c94bea0fe50dd03b1f6c5b6b8293df0363900ba0b9b9ffad9e9a7a87004c18` |
+
+## 4. 自動安全ガード・性能計測結果（`val` 20 頁、`test` 封印維持）
+
+### 4.1 A4 150 DPI CPU 速度・ピーク RSS（`docres-tract-harness`, 48 タイル）
+
+| モデル | 入力 -> 出力 (H, W) | tile | load/opt (ms) | 初回合計 (ms) | warm 中央値 (ms/tile) | pre (ms) | post (ms) | peak RSS (KB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pbi37-1x-textfirst` | `1754x1240` -> `1754x1240` | 256 | 36.1 | 2376.0 | 49.08 | 13.0 | 72.2 | 221,328 |
+| `pbi37-1x-auxmask` | `1754x1240` -> `1754x1240` | 256 | 16.9 | 2420.1 | 50.29 | 10.1 | 73.8 | 221,840 |
+| `pbi37-2x-textfirst` | `877x620` -> `1754x1240` | 128 | 16.0 | 840.4 | 17.49 | 1.9 | 74.2 | 129,952 |
+
+- 補助マスクヘッド（パターン③）の推論コスト増は **+2.5%**（`49.08 -> 50.29 ms/tile`）、初回合計 **+1.9%**（`2376.0 -> 2420.1 ms`）で RSS 増も約 `0.5 MB` に収まった。
+
+### 4.2 リリース `doc-restoration` CLI 処理時間（`val` 20 頁合計 / 頁あたり）
+
+| 方式 | 合計 (ms) | 1 頁あたり (ms) |
+| --- | ---: | ---: |
+| `classical-1x` | 3511.0 | 175.6 |
+| `onnx-1x-tf` (text-first) | 13918.7 | 695.9 |
+| `onnx-1x-fp` (full-page) | 12854.5 | 642.7 |
+| `onnx-1x-aux-tf` (text-first) | 14174.1 | 708.7 |
+| `bicubic-2x` | 389.6 | 19.5 |
+| `classical-2x` | 1348.8 | 67.4 |
+| `onnx-2x-tf` (text-first) | 6409.4 | 320.5 |
+| `onnx-2x-fp` (full-page) | 6095.4 | 304.8 |
+
+### 4.3 副次 OCR（`pdfukei 0.9.9` orono-tiny）・トポロジー・保護指標（macro 平均）
+
+| 方式 | CER (macro) | CER `illum-noise` | CER `second-order-mid` | WER | ins/1000 | sub/1000 | counter | diacritic | lum d | hue d (deg) | sat d | PSNR (dB) | SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `identity` | 0.2072 | 0.0580 | 0.3563 | 0.5881 | 7.10 | 32.39 | 1.0000 | 0.5634 | 0.0493 | 12.38 | 0.0374 | 20.50 | 0.6329 |
+| `bicubic-2x` | 0.1898 | 0.0521 | 0.3276 | 0.5065 | 7.10 | 36.41 | 0.9615 | 0.3601 | 0.0491 | 3.81 | 0.0198 | 20.23 | 0.8125 |
+| `classical-1x` | 0.1991 | 0.1361 | 0.2621 | 0.7595 | 14.01 | 105.25 | 1.0000 | 0.4862 | 0.0838 | 17.08 | 0.0542 | 17.90 | 0.4460 |
+| `classical-2x` | 0.1518 | 0.0840 | 0.2195 | 0.5625 | 24.58 | 70.49 | 1.0000 | 0.3977 | 0.0939 | 16.78 | 0.0610 | 18.54 | 0.7021 |
+| `onnx-1x-tf` | 0.1410 | 0.0556 | 0.2264 | 0.5363 | 25.58 | 88.12 | 0.9615 | 0.7836 | 0.0274 | 13.95 | 0.0275 | 24.08 | 0.8524 |
+| `onnx-1x-fp` | 0.1394 | 0.0604 | 0.2184 | 0.5363 | 21.62 | 91.04 | 0.9615 | 0.7836 | 0.0257 | 14.91 | 0.0270 | 24.79 | 0.9087 |
+| `onnx-1x-aux-tf` | 0.1402 | 0.0746 | 0.2057 | 0.5482 | 24.50 | 77.81 | 0.9615 | 0.7901 | 0.0249 | 5.43 | 0.0233 | 24.04 | 0.8482 |
+| `onnx-2x-tf` | 0.1324 | 0.0544 | 0.2103 | 0.4982 | 18.63 | 85.89 | 0.9615 | 0.5895 | 0.0341 | 10.33 | 0.0196 | 22.46 | 0.8764 |
+| `onnx-2x-fp` | 0.1359 | 0.0592 | 0.2126 | 0.4827 | 23.90 | 89.35 | 0.9615 | 0.5895 | 0.0295 | 11.87 | 0.0213 | 23.95 | 0.9357 |
+
+所見:
+- OCR CER（副次指標）は全ニューラル候補が `identity`（`0.2072`）および `classical-1x`（`0.1991`）/ `classical-2x`（`0.1518`）を上回った（最良 `onnx-2x-tf`: `0.1324`）。
+- 1x ニューラル候補は濁点保存（`diacritic`）を `0.5634 -> 0.7836〜0.7901` へ大きく改善し、輝度変化（`lum d`）も半分以下に抑えた。
+- `onnx-1x-aux-tf`（パターン③）は `onnx-1x-tf` 比で `hue_delta_deg` を `13.95 -> 5.43 deg` へ大幅に下げつつ、`second-order-mid` CER（`0.2264 -> 0.2057`）と `diacritic`（`0.7836 -> 0.7901`）をわずかに改善した。
+
+### 4.4 H3 字形忠実度（OCR 非依存・多フォントテンプレート照合 vs `degraded`）
+
+対象セル数: `illum-noise` 716 セル / `second-order-mid` 741 セル。
+
+| 方式 | 正解率 | `illum-noise` 反転 (/1000) | `second-order-mid` 反転 (/1000) | fixed | regressed | 主な退行（回帰内訳） |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `clean` | 1.0000 | 0.0 | 0.0 | 17 | 0 | なし |
+| `degraded` | 0.9883 | 0.0 | 0.0 | 0 | 0 | 基準 |
+| `classical-1x` | 0.9938 | 0.0 | 0.0 | 8 | 0 | なし |
+| `classical-2x` | 0.9911 | 1.4 | 4.0 | 8 | 4 | `。->、 x2, :->. x1, 行->日 x1` |
+| `bicubic-2x` | 0.9856 | 0.0 | 8.1 | 2 | 6 | `塞->章 x1, 読->験 x1, 。->、 x1, 図->書 x1, 版->験 x1, だ->た x1` |
+| `onnx-1x-aux-tf` | 0.9897 | 0.0 | 10.8 | 10 | 8 | `。->、 x7, で->て x1` |
+| `onnx-1x-tf` | 0.9890 | 0.0 | 12.1 | 10 | 9 | `。->、 x5, 版->価 x1, 行->日 x1, で->て x1, 図->固 x1` |
+| `onnx-1x-fp` | 0.9890 | 0.0 | 12.1 | 10 | 9 | `。->、 x5, 版->価 x1, 行->日 x1, で->て x1, 図->固 x1` |
+| `onnx-2x-tf` | 0.9883 | 0.0 | 13.5 | 10 | 10 | `。->、 x5, 行->日 x1, で->て x1, 」->) x1, 線->確 x1, だ->た x1` |
+| `onnx-2x-fp` | 0.9883 | 0.0 | 13.5 | 10 | 10 | `。->、 x5, 行->日 x1, で->て x1, 」->) x1, 線->確 x1, だ->た x1` |
+
+## 5. 合成比較ストリップ目視確認と正直な課題
+
+確認対象（`/tmp/docres-pbi37/visual-compare/`）:
+- `val-0003`（`biz-udpmincho-regular`, `mixed-ruby`, `second-order-mid`, `640x960`）1x / 2x
+- `val-0005`（`biz-udpmincho-regular`, `h-body`, `second-order-mid`, `640x960`）1x
+- `val-0008`（`biz-udpgothic-regular`, `mixed-ruby`, `illum-noise`, `illumination=0.3354`, `noise_sigma=13.2043`, `640x960`）1x
+
+### 強み
+- ニューラル 1x・2x ともに、薄くぼやけた明朝・ゴシック文字を **印刷物調の引き締まった黒と澄んだ白紙** へ復元できた。
+- `val-0003` 2x（`onnx-2x-tf`）は小文字ルビまでくっきり再現され、`classical` のような粒状ノイズ増幅・写真領域の荒れが抑えられた。
+- `val-0005` では `classical` が紙地と写真へ砂嵐状のノイズを乗せるのに対し、ニューラル 1x は紙地・写真ともに滑らかに保った。
+
+### 正直な課題（2 点・改善余地）
+1. **句点 `。` の中抜き潰れ（H3 `。->、` 回帰）**: `second-order-mid` において `onnx-1x-aux-tf` で 7 件、`onnx-1x-tf` / `onnx-2x-tf` で 5 件、`。` が `、` と誤照合された（`classical-1x` は 0 件）。低解像度で句点内部が黒く埋まりやすく、画の詰まった漢字でも一部で線幅が太めになる傾向がある。
+2. **強い照明ムラ + 高ノイズ境界のムラ・ハロー**: `val-0008`（`illumination=0.3354`, `noise_sigma=13.2043`）は学習時 augment 上限（`illumination_max=0.22`, `noise_sigma_max=12.0`）を超えており、頁端・見出し・写真枠周辺に暖色/暗色のムラとハローが見えた。`onnx-1x-aux-tf` の方が紙地は均一で、`hue_delta_deg` も `5.43 deg`（`onnx-1x-tf` `13.95 deg`）と小さかった。
+
+## 6. オーナー実スキャン目視チェックリストと実行手順
+
+PBI-25（公開モデル配布）の go / no-go を判断するため、ローカルの `dist/doc-restoration.app` またはリリース CLI で実スキャン（例: `eval-local/` や手元の入試問題 PDF。リポジトリへは絶対コミットしないこと）を確認する。
+
+### 確認用ローカル ONNX パス
+- 1x パターン②（`tileSize=256`）: `/tmp/docres-pbi37/models/pbi37-1x-textfirst.onnx`
+- 1x パターン③（`tileSize=256`・推奨比較対象）: `/tmp/docres-pbi37/models/pbi37-1x-auxmask.onnx`
+- 2x GUI 用（`tileSize=256`）: `/tmp/docres-pbi37/models/pbi37-2x-textfirst-t256.onnx`
+- 2x CLI 高速版（`tileSize=128`）: `/tmp/docres-pbi37/models/pbi37-2x-textfirst.onnx`
+
+### 実行コマンド例（CLI）
+```sh
+CLI=/Users/yaar/.cache/cargo-target/release/doc-restoration
+
+# 1x パターン③（text-first）
+"$CLI" restore <input.pdf> -o /tmp/docres-pbi37/owner-1x-aux.pdf \
+  --method onnx --scale 1x --region text-first --tile-size 256 \
+  --model /tmp/docres-pbi37/models/pbi37-1x-auxmask.onnx \
+  --model-sha256 7dbdd3377920ad61f79be0b316f52bda89254c9b94b5f849275a8061a2f7b693
+
+# 2x（tile 128、text-first）
+"$CLI" restore <input.pdf> -o /tmp/docres-pbi37/owner-2x.pdf \
+  --method onnx --scale 2x --region text-first --tile-size 128 \
+  --model /tmp/docres-pbi37/models/pbi37-2x-textfirst.onnx \
+  --model-sha256 6c44881248c91dbca460b9b39bd9c61b0f7a51fa7716b49445bf9e7d0c133f3c
+
+# 原本 vs 古典（比較用ストリップ）
+"$CLI" compare <input.pdf> -o /tmp/docres-pbi37/owner-compare \
+  --methods original,classical --scale 2x --region text-first
+```
+
+### GUI 確認手順（`dist/doc-restoration.app`）
+1. 比較 A に「原本」または「古典（標準）」、比較 B に「ONNX」を選び、上記 3 ファイル（`pbi37-1x-textfirst.onnx`, `pbi37-1x-auxmask.onnx`, `pbi37-2x-textfirst-t256.onnx`）を順に指定する（GUI 既定 `tileSize=256` と一致）。
+2. `文字優先` と `全頁一様`、`分割` と `並列`、`100%` / `200%` / `400%` を切り替えて以下のチェック項目を判定する。
+
+| チェック項目 | 確認観点 | 判定欄 |
+| --- | --- | --- |
+| 輪郭のキレ・黒の締まり | 印刷物のようにくっきり濃く見えるか | 未判定 |
+| 句点・細画・濁点・ルビ・数式 | `。` の中抜き潰れや画潰れ、誤読を誘う崩れがないか | 未判定 |
+| 紙地・余白・照明ムラ | 頁端や見出し周囲にムラ・ハローが出ていないか | 未判定 |
+| 写真・図版・網掛けの保護 | `text-first` で不自然な破綻や色転びがないか | 未判定 |
+| 誤字・捏造のなさ | 原本にない線や別字への変化がないか | 未判定 |
+
+## 7. 次アクション判断案（PBI-25 着手可否）
+
+- 現状の PBI-25 判定: **HOLD（オーナー実スキャン目視 go 待ち）**
+- もし実スキャン目視で `。->、` の潰れまたは強い照明ムラ境界のハローが気になる場合は、PBI-25 前に **PBI-37b（改善ラウンド）** として次を実施する:
+  1. 学習 `augment` の `illumination_max`（`0.22 -> 0.40`）と `noise_sigma_max`（`12.0 -> 18.0`）を拡張し、強照明ムラ耐性を確保する。
+  2. 句点 `。` や小文字中抜きを保持する局所重み・細線損失を追加し、H3 回帰件数を低減する。
+- 実スキャン目視で許容範囲であれば、`pbi37-1x-auxmask` と `pbi37-2x-textfirst` を公式候補として PBI-25（モデルマニフェスト・crates.io 公開仕上げ）へ進む。

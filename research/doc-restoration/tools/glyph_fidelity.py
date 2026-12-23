@@ -73,7 +73,10 @@ def classify(crop, matrix, vocab):
 
 
 def evaluate(dataset, templates, methods, split="val"):
-    """Return {method: {page_id: [(true_char, predicted_char, family), ...]}}."""
+    """Return {method: {page_id: [(true_char, predicted_char, family), ...]}}.
+
+    `templates` may be a single `Templates` instance or a dict keyed by font id.
+    """
     dataset = Path(dataset)
     pages = sorted((dataset / "meta").glob(f"{split}-*.json"))
     metas = [json.loads(p.read_text(encoding="utf-8")) for p in pages]
@@ -82,6 +85,8 @@ def evaluate(dataset, templates, methods, split="val"):
     out = {name: {} for name in methods}
     for meta in metas:
         angle = float(meta["degradation"]["params"].get("rotation_deg", 0.0))
+        font_id = meta["font"]["id"]
+        tmpl = templates[font_id] if isinstance(templates, dict) else templates
         for name, resolver in methods.items():
             image = Image.open(resolver(meta)).convert("RGB")
             if angle and name != "clean":
@@ -92,12 +97,13 @@ def evaluate(dataset, templates, methods, split="val"):
                 if geo is None:
                     continue
                 size, boxes = geo
-                if size not in matrices:
-                    matrices[size] = templates.matrix(vocab, size)
+                mkey = (font_id if isinstance(templates, dict) else "", size)
+                if mkey not in matrices:
+                    matrices[mkey] = tmpl.matrix(vocab, size)
                 for ch, box in zip(line["text"], boxes):
                     if ch.isspace():
                         continue
-                    rows.append((ch, classify(image.crop(tuple(box)), matrices[size], vocab),
+                    rows.append((ch, classify(image.crop(tuple(box)), matrices[mkey], vocab),
                                  meta["degradation"]["family"]))
             out[name][meta["page_id"]] = rows
     return out
@@ -164,8 +170,12 @@ def main(argv=None):
         print("glyph_fidelity: the test split is sealed; pass --unseal-test to evaluate it", file=sys.stderr)
         return 2
     try:
-        font_path, spec = fonts.load_font(args.fonts_dir, "biz-udpgothic-regular")
-    except fonts.FontError as exc:
+        manifest = json.loads((args.dataset / "manifest.json").read_text(encoding="utf-8"))
+        templates_by_font = {
+            f["id"]: Templates(fonts.load_font(args.fonts_dir, f["id"])[0])
+            for f in manifest["fonts"]
+        }
+    except (OSError, ValueError, KeyError, fonts.FontError) as exc:
         print(f"glyph_fidelity: {exc}", file=sys.stderr)
         return 2
     methods = {
@@ -175,7 +185,7 @@ def main(argv=None):
     for item in args.method:
         name, _, directory = item.partition("=")
         methods[name] = lambda m, d=Path(directory): d / f"{m['page_id']}.png"
-    results = evaluate(args.dataset, Templates(font_path), methods, args.split)
+    results = evaluate(args.dataset, templates_by_font, methods, args.split)
     summary = summarize(results)
     if args.json:
         args.json.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

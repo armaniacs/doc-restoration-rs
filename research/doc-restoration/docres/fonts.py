@@ -29,16 +29,25 @@ class FontSpec:
 
 # URLs point at a fixed google/fonts commit so the bytes cannot drift under the hash.
 _GOOGLE_FONTS_COMMIT = "6ce172f74aa355ea43eb964fa4a91570a4d3064d"
-_BASE = f"https://raw.githubusercontent.com/google/fonts/{_GOOGLE_FONTS_COMMIT}/ofl/bizudpgothic"
+_BASE_GOTHIC = f"https://raw.githubusercontent.com/google/fonts/{_GOOGLE_FONTS_COMMIT}/ofl/bizudpgothic"
+_BASE_MINCHO = f"https://raw.githubusercontent.com/google/fonts/{_GOOGLE_FONTS_COMMIT}/ofl/bizudpmincho"
 
 FONT_MANIFEST: dict[str, FontSpec] = {
     "biz-udpgothic-regular": FontSpec(
         id="biz-udpgothic-regular",
-        font_url=f"{_BASE}/BIZUDPGothic-Regular.ttf",
+        font_url=f"{_BASE_GOTHIC}/BIZUDPGothic-Regular.ttf",
         font_sha256="258d7156c165f2ff774b6efee637c22c3b950de0d8a10e501137061bc8085d01",
         license_name="OFL-1.1",
-        license_url=f"{_BASE}/OFL.txt",
+        license_url=f"{_BASE_GOTHIC}/OFL.txt",
         license_sha256="e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc",
+    ),
+    "biz-udpmincho-regular": FontSpec(
+        id="biz-udpmincho-regular",
+        font_url=f"{_BASE_MINCHO}/BIZUDPMincho-Regular.ttf",
+        font_sha256="dbcea04578ac1e9d3484525e870ce491bd04361768f4d2ba4b827d96e20f891d",
+        license_name="OFL-1.1",
+        license_url=f"{_BASE_MINCHO}/OFL.txt",
+        license_sha256="ef0ed524b3bd012f37015e986809eed6f67905456ebfc1ebd7fcc2765282ee01",
     ),
 }
 

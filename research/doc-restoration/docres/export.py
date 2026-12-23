@@ -72,6 +72,8 @@ def main(argv: list[str] | None = None) -> int:
 def export_onnx(model: torch.nn.Module, out_path: Path, tile: int, checkpoint_meta: dict | None = None) -> dict:
     if tile % 4:
         raise ExportError("tile must be a multiple of 4 (two stride-2 stages)")
+    scale = int(getattr(model, "scale", 1))
+    aux_mask_head = bool(getattr(model, "aux_mask_head", False))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     model.eval()
     dummy = torch.zeros(1, 3, tile, tile)
@@ -80,10 +82,13 @@ def export_onnx(model: torch.nn.Module, out_path: Path, tile: int, checkpoint_me
                                     input_names=["input"], output_names=["output"])
         program.save(str(out_path))
     info = audit_onnx(out_path)
-    if info["input"]["shape"] != [1, 3, tile, tile] or info["output"]["shape"] != [1, 3, tile, tile]:
+    expected_out = [1, 3, tile * scale, tile * scale]
+    if info["input"]["shape"] != [1, 3, tile, tile] or info["output"]["shape"] != expected_out:
         raise ExportError(f"unexpected exported shapes: {info['input']['shape']} -> {info['output']['shape']}")
     info.update({
         "tile": tile,
+        "scale": scale,
+        "aux_mask_head": aux_mask_head,
         "parameters": count_parameters(model),
         "license": MODEL_LICENSE,
         "checkpoint": checkpoint_meta or {},
