@@ -119,6 +119,10 @@
               <option value="crisp">くっきり</option>
             </select>
           </label>
+          <label id="left-despeckle-row" class="field" hidden>
+            <span>紙ゴミ除去</span>
+            <input id="left-despeckle" type="checkbox" checked>
+          </label>
           <div id="left-model-row" class="model-row" hidden>
             <input id="left-model-path" type="text" placeholder="model.onnx">
             <button id="left-model-browse" type="button">参照</button>
@@ -156,6 +160,10 @@
               <option value="standard" selected>標準</option>
               <option value="crisp">くっきり</option>
             </select>
+          </label>
+          <label id="right-despeckle-row" class="field">
+            <span>紙ゴミ除去</span>
+            <input id="right-despeckle" type="checkbox" checked>
           </label>
           <div id="right-model-row" class="model-row" hidden>
             <input id="right-model-path" type="text" placeholder="model.onnx">

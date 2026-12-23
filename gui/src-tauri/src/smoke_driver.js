@@ -200,7 +200,23 @@
           el("status-text").textContent.startsWith("準備完了"),
         10000
       );
-      return `divider=${afterLeft}, mask=${maskDims}, diff=ok, preset=ok`;
+
+      assert(el("right-despeckle").checked === true, "right-despeckle should default to checked");
+      el("right-despeckle").checked = false;
+      el("right-despeckle").dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(
+        "despeckle off applied",
+        () => !el("right-despeckle").checked && el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      el("right-despeckle").checked = true;
+      el("right-despeckle").dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(
+        "despeckle on restored",
+        () => el("right-despeckle").checked && el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      return `divider=${afterLeft}, mask=${maskDims}, diff=ok, preset=ok, despeckle=ok`;
     });
 
     await runCheck("scale_2x_physical_sync_zoom_and_pan", async () => {

@@ -115,6 +115,10 @@ impl Default for AppState {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GuiSideOptions {
@@ -122,6 +126,8 @@ struct GuiSideOptions {
     method: String,
     #[serde(default)]
     strength: Option<String>,
+    #[serde(default = "default_true")]
+    despeckle: bool,
     model_path: Option<String>,
     expected_sha256: Option<String>,
     region: String,
@@ -158,7 +164,10 @@ impl GuiSideOptions {
                 ))
             }
         };
-        let classical = ClassicalConfig::from_preset(self.classical_preset()?);
+        let mut classical = ClassicalConfig::from_preset(self.classical_preset()?);
+        if !self.despeckle {
+            classical.despeckle_max_area = 0;
+        }
         let tile_size = self.tile_size.unwrap_or(256);
         let overlap = self.overlap.unwrap_or(16);
         let method = match self.method.as_str() {
@@ -206,11 +215,12 @@ impl GuiSideOptions {
     fn cache_method_key(&self) -> String {
         match self.method.as_str() {
             "classical" => format!(
-                "classical:{}",
+                "classical:{}:{}",
                 self.strength
                     .as_deref()
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("standard")
+                    .unwrap_or("standard"),
+                if self.despeckle { "despeckle" } else { "raw" }
             ),
             "onnx" => format!(
                 "onnx:{}:{}:{}:{}",
@@ -693,6 +703,7 @@ mod tests {
             scale: scale.to_string(),
             method: method.to_string(),
             strength: None,
+            despeckle: true,
             model_path: None,
             expected_sha256: None,
             region: region.to_string(),
@@ -835,6 +846,18 @@ mod tests {
         let mut bad = sample_side("1x", "classical", "text-first");
         bad.strength = Some("ultra".to_string());
         assert!(bad.to_restore_options(None).is_err());
+
+        let mut raw = sample_side("1x", "classical", "text-first");
+        raw.strength = Some("standard".to_string());
+        raw.despeckle = false;
+        assert_ne!(raw.cache_method_key(), standard.cache_method_key());
+        assert_eq!(
+            raw.to_restore_options(None)
+                .expect("raw opts")
+                .classical
+                .despeckle_max_area,
+            0
+        );
     }
 
     #[test]

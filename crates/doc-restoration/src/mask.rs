@@ -1,18 +1,11 @@
 use image::imageops::{resize, FilterType};
 use image::{GrayImage, Luma, Rgb, RgbImage};
 
-use crate::classical::{box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma};
+use crate::classical::{
+    box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, filter_isolated_binary_specks, rgb_luma,
+    rgb_saturation,
+};
 use crate::types::{MaskStats, TextRegionConfig};
-
-fn saturation(p: [u8; 3]) -> f32 {
-    let max_c = p[0].max(p[1]).max(p[2]);
-    let min_c = p[0].min(p[1]).min(p[2]);
-    if max_c == 0 {
-        0.0
-    } else {
-        f32::from(max_c - min_c) / f32::from(max_c)
-    }
-}
 
 /// Estimates a soft text probability mask (`0` = protect, `255` = prioritize text) and stats.
 pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (GrayImage, MaskStats) {
@@ -44,7 +37,7 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
             let gy = lumas[y1 * w + x] - lumas[y0 * w + x];
             let grad = (gx * gx + gy * gy).sqrt();
             let contrast = bg[idx] - lumas[idx];
-            let sat = saturation(img.get_pixel(x as u32, y as u32).0);
+            let sat = rgb_saturation(img.get_pixel(x as u32, y as u32).0);
             let is_text = contrast >= cfg.contrast_threshold
                 && grad >= cfg.edge_threshold
                 && sat <= cfg.chroma_threshold;
@@ -54,6 +47,9 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
             idx += 1;
         }
     }
+
+    // Drop isolated margin dust seeds before dilating so the mask overlay stays clean.
+    let seed = filter_isolated_binary_specks(&seed, w, h, 6, 10);
 
     // Keep detected stroke cores at full weight (1.0) and feather only outward.
     let core = dilate_max_f32(&seed, w, h, cfg.dilate_radius);
