@@ -361,6 +361,50 @@ class Pbi37LossAndModelTest(unittest.TestCase):
                 ref = np.clip(tiling.merge(expected, corners, 48, 40, 8, scale=1), 0.0, 1.0)
                 self.assertLess(float(np.abs(restored - ref).max()), 1e-3)
 
+    def test_chroma_weight_and_halftone_augment(self):
+        import torch
+        from docres import train
+        cfg = {
+            "ink_weight": 6.0,
+            "ink_dilate": 0,
+            "ssim_weight": 0.0,
+            "chroma_weight": 1.5,
+        }
+        target = torch.full((1, 3, 24, 24), 0.1)
+        ink = torch.ones(1, 24, 24)
+        pred_neutral = target.clone()
+        pred_red = target.clone()
+        pred_red[:, 0] += 0.2
+        l_n, p_n = train.loss_fn(pred_neutral, target, ink, cfg)
+        l_r, p_r = train.loss_fn(pred_red, target, ink, cfg)
+        self.assertEqual(p_n["chroma"], 0.0)
+        self.assertGreater(p_r["chroma"], 0.5)
+        self.assertGreater(float(l_r), float(l_n))
+
+        for scale in (1, 2):
+            lr_s = 32
+            hr_s = lr_s * scale
+            deg = np.full((3, lr_s, lr_s), 0.9, dtype=np.float32)
+            clean = np.full((3, hr_s, hr_s), 0.9, dtype=np.float32)
+            ink_m = np.ones((hr_s, hr_s), dtype=np.float32)
+            prot_m = np.zeros((hr_s, hr_s), dtype=np.float32)
+            hole_m = np.ones((hr_s, hr_s), dtype=np.float32)
+            d2, c2, i2, p2, h2 = train.apply_halftone_augment(
+                deg, clean, ink_m, prot_m, hole_m,
+                {"halftone_augment": {"prob": 1.0}},
+                np.random.default_rng(10 + scale),
+                scale=scale,
+            )
+            self.assertTrue(bool((p2 > 0.5).any()))
+            mask = p2 > 0.5
+            self.assertFalse(bool((i2[mask] > 0.5).any()))
+            self.assertFalse(bool((h2[mask] > 0.5).any()))
+            self.assertTrue(0.0 <= float(d2.min()) and float(d2.max()) <= 1.0)
+            self.assertTrue(0.0 <= float(c2.min()) and float(c2.max()) <= 1.0)
+            # Clean target halftone is strictly achromatic (R == G == B).
+            self.assertTrue(np.allclose(c2[0][mask], c2[1][mask]))
+            self.assertTrue(np.allclose(c2[1][mask], c2[2][mask]))
+
 
 if __name__ == "__main__":
     unittest.main()

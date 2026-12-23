@@ -1,0 +1,39 @@
+{
+  "seed": 37,
+  "model": {
+    "width": 20,
+    "blocks": [1, 1, 2],
+    "expansion": 2,
+    "scale": 2,
+    "aux_mask_head": false
+  },
+  "patch": 64,
+  "batch": 16,
+  "steps": 2400,
+  "lr": 0.002,
+  "weight_decay": 0.0001,
+  "ink_weight": 6.0,
+  "ink_dilate": 1,
+  "ssim_weight": 0.2,
+  "grad_weight": 0.5,
+  "stroke_weight": 0.15,
+  "counter_weight": 2.0,
+  "counter_overdark_scale": 0.5,
+  "protect_weight": 1.5,
+  "protect_chroma_weight": 2.0,
+  "chroma_weight": 1.5,
+  "ink_patch_prob": 0.65,
+  "val_every": 200,
+  "val_patches": 32,
+  "device": "auto",
+  "halftone_augment": {
+    "prob": 0.22
+  },
+  "augment": {
+    "prob": 0.70,
+    "illumination_max": 0.42,
+    "noise_sigma_max": 22.0,
+    "subwindow_ramp": true,
+    "gray_noise_prob": 0.25
+  }
+}

@@ -7,6 +7,91 @@ use crate::classical::{
 };
 use crate::types::{MaskStats, TextRegionConfig};
 
+/// Detects large dense dark/halftone regions (e.g. shaded exam maps, solid fills, photos)
+/// so text-first restoration preserves them verbatim instead of crushing or hallucinating.
+/// Returns `(large_core, dilated_guard)`.
+fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec<bool>, Vec<bool>) {
+    let total = w * h;
+    if total < 500 || w < 16 || h < 16 {
+        return (vec![false; total], vec![false; total]);
+    }
+    let bg_tight = dilate_max_f32(lumas, w, h, 6);
+    let bg_wide = dilate_max_f32(lumas, w, h, 28);
+    let is_non_paper: Vec<f32> = bg_wide
+        .iter()
+        .zip(lumas.iter())
+        .map(|(&bw, &l)| if bw - l >= 0.14 { 1.0 } else { 0.0 })
+        .collect();
+    let dark_density = box_blur_f32(&is_non_paper, w, h, 7);
+    let core: Vec<bool> = bg_wide
+        .iter()
+        .zip(bg_tight.iter())
+        .zip(dark_density.iter())
+        .map(|((&bw, &bt), &d)| (bw - bt) >= 0.16 && d >= 0.72)
+        .collect();
+
+    let mut visited = vec![false; total];
+    let mut large_core = vec![false; total];
+    let mut large_core_f32 = vec![0.0f32; total];
+    let mut queue = Vec::new();
+    for start in 0..total {
+        if !core[start] || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        queue.clear();
+        queue.push(start);
+        let mut head = 0usize;
+        while head < queue.len() {
+            let cur = queue[head];
+            head += 1;
+            let cx = cur % w;
+            let cy = cur / w;
+            if cy > 0 {
+                let n = cur - w;
+                if core[n] && !visited[n] {
+                    visited[n] = true;
+                    queue.push(n);
+                }
+            }
+            if cy + 1 < h {
+                let n = cur + w;
+                if core[n] && !visited[n] {
+                    visited[n] = true;
+                    queue.push(n);
+                }
+            }
+            if cx > 0 {
+                let n = cur - 1;
+                if core[n] && !visited[n] {
+                    visited[n] = true;
+                    queue.push(n);
+                }
+            }
+            if cx + 1 < w {
+                let n = cur + 1;
+                if core[n] && !visited[n] {
+                    visited[n] = true;
+                    queue.push(n);
+                }
+            }
+        }
+        if queue.len() >= 500 {
+            for &idx in &queue {
+                large_core[idx] = true;
+                large_core_f32[idx] = 1.0;
+            }
+        }
+    }
+
+    if !large_core.iter().any(|&v| v) {
+        return (large_core, vec![false; total]);
+    }
+    let dilated = dilate_max_f32(&large_core_f32, w, h, 9);
+    let dilated_guard: Vec<bool> = dilated.into_iter().map(|v| v > 0.5).collect();
+    (large_core, dilated_guard)
+}
+
 /// Estimates a soft text probability mask (`0` = protect, `255` = prioritize text) and stats.
 pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (GrayImage, MaskStats) {
     let (w_u32, h_u32) = img.dimensions();
@@ -24,6 +109,7 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
     }
 
     let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+    let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
     let bg = estimate_paper_bg_f32(&lumas, w, h, 8);
     let mut seed = vec![0.0f32; total];
     let mut idx = 0usize;
@@ -41,7 +127,7 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
             let is_text = contrast >= cfg.contrast_threshold
                 && grad >= cfg.edge_threshold
                 && sat <= cfg.chroma_threshold;
-            if is_text {
+            if is_text && !halftone_guard[idx] {
                 seed[idx] = 1.0;
             }
             idx += 1;
@@ -59,8 +145,17 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
     let mut mask = GrayImage::new(w_u32, h_u32);
     let mut sum = 0.0f32;
     let mut count_high = 0usize;
-    for ((&c, &h_val), px) in core.iter().zip(halo.iter()).zip(mask.pixels_mut()) {
-        let clamped = c.max(h_val).clamp(0.0, 1.0);
+    for (((&c, &h_val), &in_core), px) in core
+        .iter()
+        .zip(halo.iter())
+        .zip(halftone_core.iter())
+        .zip(mask.pixels_mut())
+    {
+        let clamped = if in_core {
+            0.0
+        } else {
+            c.max(h_val).clamp(0.0, 1.0)
+        };
         sum += clamped;
         if clamped >= 0.5 {
             count_high += 1;
@@ -213,5 +308,46 @@ mod tests {
         let fg2 = RgbImage::from_pixel(8, 4, Rgb([210, 210, 210]));
         let blended2 = feather_blend(&fg2, &bg2, &mask);
         assert_eq!(blended2.dimensions(), (8, 4));
+    }
+
+    #[test]
+    fn text_mask_protects_monochrome_halftone_map_and_preserves_text() {
+        let mut img = RgbImage::from_pixel(180, 100, Rgb([252, 252, 252]));
+        // Left side: crisp dark text-like strokes on bright paper.
+        for row in [18u32, 40, 62] {
+            for x in (10..70).step_by(8) {
+                for dy in 0..10 {
+                    img.put_pixel(x, row + dy, Rgb([25, 25, 25]));
+                    img.put_pixel(x + 1, row + dy, Rgb([25, 25, 25]));
+                }
+                for dx in 0..5 {
+                    img.put_pixel(x + dx, row + 4, Rgb([25, 25, 25]));
+                }
+            }
+        }
+        // Right side: 70x70 dark monochrome stippled map with a small white circle inside.
+        for y in 15..85u32 {
+            for x in 95..165u32 {
+                let dx = x as i32 - 130;
+                let dy = y as i32 - 50;
+                let v = if dx * dx + dy * dy <= 25 {
+                    245
+                } else if (x * 7 + y * 13) % 3 == 0 {
+                    120
+                } else {
+                    55
+                };
+                img.put_pixel(x, y, Rgb([v, v, v]));
+            }
+        }
+        let (mask, stats) = estimate_text_mask(&img, &TextRegionConfig::default());
+        assert!(!stats.fallback_triggered);
+        let text_avg = avg_mask(&mask, 10, 18, 70, 72);
+        let halftone_avg = avg_mask(&mask, 110, 30, 150, 70);
+        assert!(text_avg > 0.70, "expected text_avg > 0.70, got {text_avg}");
+        assert_eq!(
+            halftone_avg, 0.0,
+            "monochrome halftone interior must stay protected at 0.0, got {halftone_avg}"
+        );
     }
 }
