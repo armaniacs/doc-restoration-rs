@@ -24,6 +24,8 @@ check-rust:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	node --check gui/dist/app.js
+	node --check site/demo.js
+	python3 scripts/check-site.py
 	bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh scripts/release.sh
 
 test-rust:

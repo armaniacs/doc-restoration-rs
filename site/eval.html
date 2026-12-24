@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f1e9">
+  <title>doc-restoration | 評価・ベンチマークと設計の変遷</title>
+  <meta name="description" content="doc-restoration v0.1.0 / v0.1.1 の A4 150 DPI CPU 速度・RSS ベンチマーク、--unseal-test 評価、ラウンド 1 からの変遷、今後の PubLayNet / Manga109-s ベンチマーク方針を実測とともに解説します。">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap-wide">
+      <a class="brand" href="index.html">doc-restoration</a>
+      <nav aria-label="主要">
+        <a href="index.html">概要</a>
+        <a href="demo.html">比較デモ・GUI</a>
+        <a href="eval.html" aria-current="page">評価・ベンチ</a>
+        <a href="https://crates.io/crates/doc-restoration">crates.io</a>
+        <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="guide-layout">
+    <aside class="guide-toc" aria-label="目次">
+      <p class="guide-toc-title">目次</p>
+      <ul>
+        <li><a href="#why">1. 文字優先・目視主軸の理由</a></li>
+        <li><a href="#measurements">2. 実測データ</a></li>
+        <li><a href="#history">3. 開発の変遷</a></li>
+        <li><a href="#tradeoffs">4. トレードオフと制限</a></li>
+        <li><a href="#external-bench">5. 今後の外部ベンチマーク</a></li>
+      </ul>
+    </aside>
+
+    <article class="guide-article">
+      <h1>印刷物品質を純 Rust でどこまで近づけられたか</h1>
+      <p class="guide-lead"><code>doc-restoration</code> v0.1.0 / v0.1.1 の公式モデル（PBI-37c）を、Apple M1 上の純 Rust 推論（<code>tract-onnx = "=0.23.11"</code>）と 1 回限り封印解除 <code>test</code> 評価（<code>--unseal-test</code>）で実測した記録です。良い点だけでなく、極端な劣化での限界もそのまま載せています。</p>
+
+      <div class="perf-metrics-grid" role="list" aria-label="主要な実測指標">
+        <div class="perf-metric" role="listitem">
+          <p class="perf-metric-value">0.92<span>秒/頁</span></p>
+          <p class="perf-metric-label"><code>2x-t128</code>（<code>full-page</code>）A4 150 DPI 中央値。Apple M1 CPU・純 Rust</p>
+        </div>
+        <div class="perf-metric" role="listitem">
+          <p class="perf-metric-value">2.83<span>秒/頁</span></p>
+          <p class="perf-metric-label"><code>1x-aux</code>（<code>full-page</code>）A4 150 DPI 中央値。片面 3 秒目安以内</p>
+        </div>
+        <div class="perf-metric" role="listitem">
+          <p class="perf-metric-value">1.0000</p>
+          <p class="perf-metric-label"><code>--unseal-test</code> の <code>jpeg-rotate</code>（10 頁）で全 4 ニューラル構成が H3 退行 0 件</p>
+        </div>
+        <div class="perf-metric" role="listitem">
+          <p class="perf-metric-value">567<span>KB</span></p>
+          <p class="perf-metric-label"><code>2x</code> ONNX モデルサイズ（<code>MIT OR Apache-2.0</code>、tarball 外・SHA-256 検証）</p>
+        </div>
+      </div>
+      <p class="note">計測環境: Apple M1（<code>arm64</code>）、16 GB RAM、<code>rustc 1.100.1</code>、<code>--release</code>、単独プロセス + <code>/usr/bin/time -l</code>（<code>warmup</code> 1 回 + <code>runs=3</code> 中央値）。生データは <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">docs/eval/2026-12-24-v0.1.0-eval-and-bench.md</a> に記録しています。</p>
+
+      <section id="why" class="guide-section">
+        <h2>1. なぜ「文字優先・人間目視」にしたのか</h2>
+        <p>ラウンド 1（PBI-24）では OCR 指標だけを主ゲートにして試作モデル <code>w24aug</code> を評価した結果、不採用になりました。原点に戻り、入試問題などの薄くぼやっとしたスキャンに対する本来のゴールを<strong>「人間の目で見て本番の印刷物のようにくっきり・はっきりした文字」</strong>へ置き直しました。</p>
+        <ul>
+          <li><strong>人間目視が主判定、OCR / H3 は自動安全ガード</strong>: 印刷物らしい輪郭・黒の締まり・非破綻を CLI / GUI の比較で判断し、OCR CER・字形忠実度（H3）・保護指標（輝度/色相/彩度差）で誤字や図版劣化を自動検知します。</li>
+          <li><strong>文字優先マスクと 2 つの安全機構</strong>: <code>estimate_halftone_guard</code> が無彩色の濃網掛け・塗り面・写真を除外して黒潰れを防ぎ、<code>clamp_invented_chroma</code> がモノクロ領域の赤褐色・紫の色転びをクランプします。</li>
+          <li><strong>テキスト再描画（捏造）は不採用</strong>: OCR 結果で文字を描き直す方式（パターン④）は誤読が焼き付くリスクがあるため採用せず、画素ベースの 1x / 2x 復元のみを行います。</li>
+        </ul>
+      </section>
+
+      <section id="measurements" class="guide-section">
+        <h2>2. 実測データ</h2>
+        <h3 id="chart-latency">A4 150 DPI 処理時間中央値（ms / 頁、短いほど速い）</h3>
+        <div class="perf-chart" aria-label="A4 150 DPI 処理時間中央値">
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>620x877 -&gt; 1240x1754</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 5.3%"></div></div>
+            <span class="perf-bar-value">157.3 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>1240x1754 -&gt; 1240x1754</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 8.1%"></div></div>
+            <span class="perf-bar-value">243.0 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">2x-t128 <small>full-page / threads=1</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 30.8%"></div></div>
+            <span class="perf-bar-value">919.2 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">2x-t128 <small>text-first / threads=1</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 32.5%"></div></div>
+            <span class="perf-bar-value">972.5 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">2x-t256 <small>text-first / GUI 互換</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 34.3%"></div></div>
+            <span class="perf-bar-value">1025.8 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">1x-aux <small>full-page / threads=1</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 94.8%"></div></div>
+            <span class="perf-bar-value">2833.9 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">1x-aux <small>text-first / threads=1</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 100%"></div></div>
+            <span class="perf-bar-value">2988.5 ms</span>
+          </div>
+        </div>
+
+        <h3 id="chart-rss">最大常駐メモリ（max RSS、低いほど省メモリ）</h3>
+        <div class="perf-chart" aria-label="最大常駐メモリ">
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>text-first</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 37.4%"></div></div>
+            <span class="perf-bar-value">98.2 MB</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>text-first</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 37.9%"></div></div>
+            <span class="perf-bar-value">99.6 MB</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">2x-t128 <small>full-page / text-first</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 69.3%"></div></div>
+            <span class="perf-bar-value">175-182 MB</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">1x-aux <small>full-page / text-first</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 94.0%"></div></div>
+            <span class="perf-bar-value">245-247 MB</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">2x-t256 <small>text-first / tile=256</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 100%"></div></div>
+            <span class="perf-bar-value">262.4 MB</span>
+          </div>
+        </div>
+        <p class="note">バーの長さは各グラフ内の最大値に対する割合です。単頁タイル推論は現在呼び出しスレッド上で逐次実行されるため、<code>threads=0</code> と <code>threads=1</code> はほぼ同等です（<code>threads</code> は <code>restore_batch</code> の頁間並列度を制御）。</p>
+
+        <h3>1 回限り封印解除 <code>test</code> 評価（<code>--unseal-test</code>、20 頁）</h3>
+        <p>学習・選定中ずっと封印していた <code>test</code> 分割（軽劣化 <code>jpeg-rotate</code> 10 頁 + 極端二重劣化 <code>second-order-full</code> 10 頁）を <code>pdfukei 0.9.9</code>（<code>orono-tiny</code>）と多フォントテンプレート照合 H3 で 1 回だけ評価しました。</p>
+        <div class="table-scroll">
+          <table class="num-table">
+            <thead>
+              <tr><th>方式</th><th>macro CER</th><th><code>jpeg-rotate</code> CER</th><th>macro counter</th><th>macro diacritic</th><th><code>jpeg-rotate</code> H3</th><th><code>sf</code> 反転/1000</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>identity</code></td><td>0.4297</td><td>0.0767</td><td>0.7000</td><td>0.5046</td><td>1.0000</td><td>0.00</td></tr>
+              <tr><td><code>classical-1x</code></td><td>0.3865</td><td>0.0779</td><td>0.7500</td><td>0.4479</td><td>1.0000 (reg 0)</td><td>17.78</td></tr>
+              <tr><td><code>classical-2x</code></td><td>0.3807</td><td>0.0791</td><td>0.7250</td><td>0.3416</td><td>0.9972 (reg 2)</td><td>9.58</td></tr>
+              <tr><td><code>onnx-1x-aux-fp</code></td><td>0.3970</td><td><strong>0.0756</strong></td><td>0.8250</td><td>0.7094</td><td><strong>1.0000</strong> (reg 0)</td><td>87.55</td></tr>
+              <tr><td><code>onnx-1x-aux-tf</code></td><td>0.3935</td><td>0.0802</td><td>0.8250</td><td><strong>0.7214</strong></td><td><strong>1.0000</strong> (reg 0)</td><td>86.18</td></tr>
+              <tr><td><code>onnx-2x-fp</code></td><td>0.4075</td><td>0.0884</td><td><strong>0.8500</strong></td><td>0.5381</td><td><strong>1.0000</strong> (reg 0)</td><td>68.40</td></tr>
+              <tr><td><code>onnx-2x-tf</code></td><td>0.4052</td><td>0.0814</td><td><strong>0.8500</strong></td><td>0.5442</td><td><strong>1.0000</strong> (reg 0)</td><td>69.77</td></tr>
+              <tr><td><code>oracle-clean</code></td><td>0.0723</td><td>0.0698</td><td>0.8571</td><td>0.9462</td><td>1.0000</td><td>0.00</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>合成 <code>val</code> 20 頁（PBI-37c）参考値:</strong> <code>onnx-2x-fp</code> が macro CER <strong>0.1307</strong>（<code>classical-2x</code> 0.1530 / <code>classical-1x</code> 0.2049）、<code>onnx-1x-aux-fp</code> が <code>diacritic</code> <strong>0.8291</strong> / PSNR <strong>26.03 dB</strong>、<code>onnx-2x-tf</code> が色相差 <strong>1.46 deg</strong>（最小）を記録しています。
+        </div>
+      </section>
+
+      <section id="history" class="guide-section">
+        <h2>3. 開発の変遷</h2>
+        <ol class="perf-timeline">
+          <li class="perf-version">
+            <h3>ラウンド 1 / PBI-24（<code>w24aug</code> 不採用）</h3>
+            <p>OCR 指標基準の test 160 頁本評価で、<code>pp-ocrv6</code> CER 非有意・挿入+置換ゲート未達・H3 <code>29.66 / 1000</code> により候補 <code>w24aug</code> を不採用に。権利クリーンなデータ基盤と安全ガード資産だけを残しました。</p>
+          </li>
+          <li class="perf-version">
+            <h3>PBI-34〜36（純 Rust ライブラリ・CLI・Tauri v2 GUI の器づくり）</h3>
+            <p>「まず自分の目で比較できる器を先に作る」方針へ転換し、Workspace 化・印刷物調古典処理・紙ゴミ除去・物理寸法維持 2x PDF 出力・ゼロビルド Tauri v2 GUI を構築しました。</p>
+          </li>
+          <li class="perf-version">
+            <h3>PBI-37（文字優先 1x/2x モデル初版）</h3>
+            <p>SIL OFL-1.1 の明朝・ゴシック 2 書体・薄インク劣化・厳密 2x2 平均 LR/HR ペア・文字重み付け損失（②）・補助マスクヘッド（③）を実装。印刷物らしい黒と白紙へ改善した一方、句点「。」潰れと強照明ムラの課題を発見しました。</p>
+          </li>
+          <li class="perf-version">
+            <h3>PBI-37b（穴損失・<code>aux_residual_split</code>・強照明ムラ 10 分の 1 化）</h3>
+            <p>写真画素のインク誤ラベリング（約 83% 混入）を修正し、4 連結完全閉領域の穴マスク＋<code>.mean()</code> スケール損失と残差分離型補助マスクヘッド（+676 パラメータ）を導入。<code>val-0008</code> 左余白誤差を <code>0.218 -&gt; 0.022</code> へ短縮しました。</p>
+          </li>
+          <li class="perf-version">
+            <h3>PBI-37c（網掛け保護・無彩色色転びクランプ・目視 <code>go</code>）</h3>
+            <p>実スキャン確認で見つけた濃網掛けの黒潰れ・擬似文字・モノクロ色転びに対し、Rust 側の <code>estimate_halftone_guard</code> / <code>clamp_invented_chroma</code> と学習時の 4 種網掛け augment・色一貫性損失を追加。オーナー目視 <code>go</code> を取得しました。</p>
+          </li>
+          <li class="perf-version">
+            <h3><code>v0.1.0</code> / <code>v0.1.1</code>（crates.io 公開・<code>make release</code> 自動化）</h3>
+            <p>公式モデルマニフェスト API（SHA-256 / semver / パストラバーサル検証）を整備して crates.io 公開を完了し、<code>make release</code> による一発リリースとホームパス混入 CI ガードを導入しました。</p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="tradeoffs" class="guide-section">
+        <h2>4. トレードオフと正直な制限</h2>
+        <ul>
+          <li><strong><code>full-page</code> vs <code>text-first</code></strong>: 強い照明ムラ・紙地影ごと白く整えたい場合は <code>1x-aux</code> + <code>full-page</code>、写真・濃網掛け・カラー図版が混在する頁では <code>text-first</code> を推奨します。</li>
+          <li><strong><code>2x-t128</code> vs <code>2x-t256</code></strong>: 同じ学習重みです。CLI / ライブラリは省メモリ・高速な <code>t128</code>（182 MB）、GUI 互換 <code>tile_size=256</code> が必要な場合のみ <code>t256</code>（262 MB）を使います。</li>
+          <li><strong>極端な二重劣化での H3 退行</strong>: <code>second-order-full</code>（<code>identity</code> CER 0.7827）のような極端な潰れでは、ニューラル側が 48〜50 セルを修復する一方で <code>。-&gt;、</code> を中心に 50〜64 セルの退行が出ます。重要文書では必ず目視確認を行ってください。</li>
+          <li><strong>学習書体の範囲</strong>: 合成データは OFL-1.1 の明朝・ゴシック 2 書体中心です。手書き文字・装飾書体・英語学術紙面・漫画スクリーントーンは未チューニングのため、次節の外部ベンチマークで素の挙動を測ります。</li>
+        </ul>
+      </section>
+
+      <section id="external-bench" class="guide-section">
+        <h2>5. 今後の外部ベンチマーク（PubLayNet + Manga109-s）</h2>
+        <p>試験問題・文書超解像の評価で知られる代表的なデータセットを整理したうえで、本リポジトリでは <strong>PubLayNet</strong> と <strong>Manga109-s</strong> を「未チューニングのゼロショット外部ベンチマーク」として継続追跡します。</p>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>データセット</th><th>主な評価観点</th><th>権利・商用条件</th><th>本プロジェクトの位置づけ</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>TextZoom</strong></td><td>英字シーンテキスト 2x SR・OCR 認識率</td><td>研究用配布</td><td>参考（英語看板中心のため今回は見送り）</td></tr>
+              <tr><td><strong>ICDAR 系</strong></td><td>シーン文字検出・認識・低画質文字</td><td>タスク別に個別規約</td><td>参考（単一文書頁の構成と差が大きい）</td></tr>
+              <tr><td><strong>DocVQA</strong></td><td>文書理解 QA 精度（OCR 下流）</td><td>利用規約確認要</td><td>参考（VQA 評価が主で画質指標とは別軸）</td></tr>
+              <tr><td><strong>PubLayNet</strong></td><td>英語学術 PDF の段組・表・図版保護</td><td><code>CDLA-Permissive-1.0</code> + PMC OA（商用可）</td><td><strong>採用（ゼロショット・未チューニング基準）</strong></td></tr>
+              <tr><td><strong>Manga109 / Manga109-s</strong></td><td>日本語縦書き・ルビ・濃網掛け・線画保護</td><td>Manga109 は学術非商用限定。<strong>Manga109-s</strong> は商用 R&amp;D 可（要申請・非再配布・掲載 20% 未満）</td><td><strong>Manga109-s を採用（ゼロショット・未チューニング基準）</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout warn" id="external-bench-status">
+          <strong>現在の状態（PBI-38 準備中）:</strong> PubLayNet（<code>validation</code> 20 頁）および Manga109-s 向けのゼロショット評価ハーネスと実測ベースラインを順次整備します。外部データセットの画像は Git 管理下や本サイトへは一切同梱しません。
+        </div>
+        <div class="cta-row">
+          <a class="btn" href="demo.html">ブラウザ比較デモを試す</a>
+          <a class="btn-secondary" href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">生の評価レポートを見る</a>
+        </div>
+      </section>
+    </article>
+  </div>
+
+  <footer>
+    <div class="wrap">
+      <p>doc-restoration-rs · MIT OR Apache-2.0 · <a href="https://crates.io/crates/doc-restoration">crates.io</a> · <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a></p>
+    </div>
+  </footer>
+</body>
+</html>

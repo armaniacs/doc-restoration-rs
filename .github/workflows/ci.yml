@@ -47,6 +47,10 @@ jobs:
         run: |
           bash -n scripts/release.sh
           ./scripts/release.sh --help
+      - name: Check GitHub Pages site assets and JS
+        run: |
+          node --check site/demo.js
+          python3 scripts/check-site.py
       - name: Check for accidental local home paths
         run: |
           ! git grep -nE '(/Users/|/home/[A-Za-z0-9._-]+/)' -- ':!.github/workflows/ci.yml' ':!scripts/release.sh'

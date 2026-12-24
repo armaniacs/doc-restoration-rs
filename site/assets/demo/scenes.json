@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "provenance": "100% synthetic SIL OFL-1.1 pages generated locally (BIZ UDPGothic Regular, BIZ UDPMincho Regular); no real scans.",
+  "variants": [
+    {
+      "id": "original",
+      "label": "原本（劣化入力）"
+    },
+    {
+      "id": "classical-1x",
+      "label": "古典 1x（文字優先）"
+    },
+    {
+      "id": "classical-2x",
+      "label": "古典 2x（文字優先）"
+    },
+    {
+      "id": "onnx-1x-fp",
+      "label": "ONNX 1x（全頁一様）"
+    },
+    {
+      "id": "onnx-1x-tf",
+      "label": "ONNX 1x（文字優先）"
+    },
+    {
+      "id": "onnx-2x-tf",
+      "label": "ONNX 2x（文字優先）"
+    },
+    {
+      "id": "onnx-2x-fp",
+      "label": "ONNX 2x（全頁一様）"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "ruby-photo",
+      "title": "薄文字・ルビ・図版保護",
+      "summary": "SIL OFL-1.1 明朝・ゴシック混在＋カラー図版（合成 val-0003）。2x 超解像で極小ルビを引き締めつつ、下部のカラー図版を滑らかに保ちます。",
+      "width": 640,
+      "height": 960,
+      "defaultA": "original",
+      "defaultB": "onnx-2x-tf",
+      "defaultSplit": 52,
+      "files": {
+        "original": "ruby-photo/original.webp",
+        "classical-1x": "ruby-photo/classical-1x.webp",
+        "classical-2x": "ruby-photo/classical-2x.webp",
+        "onnx-1x-fp": "ruby-photo/onnx-1x-fp.webp",
+        "onnx-1x-tf": "ruby-photo/onnx-1x-tf.webp",
+        "onnx-2x-tf": "ruby-photo/onnx-2x-tf.webp",
+        "onnx-2x-fp": "ruby-photo/onnx-2x-fp.webp"
+      },
+      "presets": [
+        {
+          "label": "全体",
+          "x": 50,
+          "y": 50,
+          "zoom": 1
+        },
+        {
+          "label": "ルビ・本文 (400%)",
+          "x": 28,
+          "y": 28,
+          "zoom": 4,
+          "a": "original",
+          "b": "onnx-2x-tf"
+        },
+        {
+          "label": "カラー図版保護 (200%)",
+          "x": 48,
+          "y": 76,
+          "zoom": 2,
+          "a": "classical-2x",
+          "b": "onnx-2x-tf"
+        }
+      ]
+    },
+    {
+      "id": "illum-shadow",
+      "title": "強照明ムラ・紙地影",
+      "summary": "強い片側照明ムラと高ノイズを加えた合成頁（val-0008）。1x の全頁一様モード（aux_residual_split）は紙地の影ごと均一な白へ整えます。",
+      "width": 640,
+      "height": 960,
+      "defaultA": "original",
+      "defaultB": "onnx-1x-fp",
+      "defaultSplit": 50,
+      "files": {
+        "original": "illum-shadow/original.webp",
+        "classical-1x": "illum-shadow/classical-1x.webp",
+        "classical-2x": "illum-shadow/classical-2x.webp",
+        "onnx-1x-fp": "illum-shadow/onnx-1x-fp.webp",
+        "onnx-1x-tf": "illum-shadow/onnx-1x-tf.webp",
+        "onnx-2x-tf": "illum-shadow/onnx-2x-tf.webp",
+        "onnx-2x-fp": "illum-shadow/onnx-2x-fp.webp"
+      },
+      "presets": [
+        {
+          "label": "全体",
+          "x": 50,
+          "y": 50,
+          "zoom": 1
+        },
+        {
+          "label": "左端の紙地影 (200%)",
+          "x": 18,
+          "y": 32,
+          "zoom": 2,
+          "a": "onnx-1x-tf",
+          "b": "onnx-1x-fp"
+        },
+        {
+          "label": "本文ノイズ除去 (400%)",
+          "x": 35,
+          "y": 22,
+          "zoom": 4,
+          "a": "classical-1x",
+          "b": "onnx-1x-fp"
+        }
+      ]
+    },
+    {
+      "id": "halftone-map",
+      "title": "濃網掛け保護・無彩色",
+      "summary": "句点「。」・細画ルビ・表枠線・濃網掛け図版と白抜き記号を含む合成頁。網掛けの黒潰れやモノクロ文字の色転びを抑える PBI-37c ガードを確認できます。",
+      "width": 640,
+      "height": 960,
+      "defaultA": "classical-2x",
+      "defaultB": "onnx-2x-tf",
+      "defaultSplit": 50,
+      "files": {
+        "original": "halftone-map/original.webp",
+        "classical-1x": "halftone-map/classical-1x.webp",
+        "classical-2x": "halftone-map/classical-2x.webp",
+        "onnx-1x-fp": "halftone-map/onnx-1x-fp.webp",
+        "onnx-1x-tf": "halftone-map/onnx-1x-tf.webp",
+        "onnx-2x-tf": "halftone-map/onnx-2x-tf.webp",
+        "onnx-2x-fp": "halftone-map/onnx-2x-fp.webp"
+      },
+      "presets": [
+        {
+          "label": "全体",
+          "x": 50,
+          "y": 50,
+          "zoom": 1
+        },
+        {
+          "label": "濃網掛け・白抜き保護 (200%)",
+          "x": 50,
+          "y": 62,
+          "zoom": 2,
+          "a": "classical-2x",
+          "b": "onnx-2x-tf"
+        },
+        {
+          "label": "細画ルビ・本文 (400%)",
+          "x": 34,
+          "y": 17,
+          "zoom": 4,
+          "a": "original",
+          "b": "onnx-2x-tf"
+        },
+        {
+          "label": "句点「。」・濁点 (400%)",
+          "x": 38,
+          "y": 88,
+          "zoom": 4,
+          "a": "original",
+          "b": "onnx-2x-tf"
+        }
+      ]
+    }
+  ]
+}
