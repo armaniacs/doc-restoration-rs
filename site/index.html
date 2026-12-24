@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f1e9">
   <title>doc-restoration | ぼやっとした日本語スキャンを、印刷物のようなくっきりした文字へ</title>
-  <meta name="description" content="スキャンされた日本語文書（PDF/JPEG/PNG）を、人間の目で見て印刷物のようなくっきりした文字へ近づける文字優先 1x/2x 文書復元・超解像ツール群。純 Rust ライブラリと目視比較用 CLI/GUI を同梱予定。">
+  <meta name="description" content="スキャンされた日本語文書（PDF/JPEG/PNG）を、人間の目で見て印刷物のようなくっきりした文字へ近づける文字優先 1x/2x 文書復元・超解像ツール群。純 Rust ライブラリと目視比較用 CLI/GUI を同梱。">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,8 +19,9 @@
       <nav aria-label="主要">
         <a href="#what">概要</a>
         <a href="#features">特徴</a>
-        <a href="#results">現状の実測</a>
+        <a href="#results">公式モデル・実測</a>
         <a href="#roadmap">ロードマップ</a>
+        <a href="https://crates.io/crates/doc-restoration">crates.io</a>
         <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a>
       </nav>
     </div>
@@ -30,53 +31,54 @@
     <div class="hero">
       <h1>ぼやっとしたスキャンを、<br>印刷物のようにくっきり。</h1>
       <p class="lead">入試問題などの薄くぼやっとした日本語文書（PDF・JPEG・PNG）を、人間の目で見て本番の印刷物に近づけるための、文字優先 1x/2x 復元・超解像ツール群です。純 Rust ライブラリに加え、仕上がりを自分の目で確かめられる CLI とデスクトップ GUI を同梱します。</p>
-      <p class="status"><strong>現在のステータス: 設計改定済み（PBI-34〜37 起票済み）。</strong>ラウンド 1 の OCR 基準評価（PBI-24）では候補 <code>w24aug</code> が不採用でした。現在は原点に戻り、CLI・GUI の器を先に立ち上げて目視判断できる体制を整える段階です（クレート・アプリは未公開）。</p>
+      <p class="status"><strong>現在のステータス: <code>v0.1.1</code> 公開済み。</strong>crates.io で純 Rust ライブラリ <code>doc-restoration = "=0.1.1"</code> を公開し、CLI・Tauri v2 デスクトップ GUI・権利クリーンな 1x/2x 公式 ONNX モデル（GitHub Release <code>v0.1.0</code> 別配布、<code>MIT OR Apache-2.0</code>）が揃っています。</p>
     </div>
 
     <section id="what">
       <h2>これは何か</h2>
       <p>読めないことはないけれど少し薄くぼやけているスキャン文書を、<strong>人間の目で見て印刷物のようなくっきり・はっきりした文字</strong>へ整えます。OCR の認識率向上は副次的な恩恵であり、既存の OCR・字形忠実度・保護指標は、誤字や図版劣化を自動検知する安全ガードとして使います。</p>
-      <p>文字領域と図版・写真領域をソフトマスクで分けてフェザー合成する<strong>文字優先（Text-First）設計</strong>を採用し、1x（同一解像度復元）と 2x（超解像）の両方を CLI・GUI で比較できるようにします。成果のコアは独立 Rust クレートとして公開し、<code>pdfukei</code> 0.10.0 以降での統合も予定しています。</p>
+      <p>文字領域と図版・写真・濃網掛け領域をソフトマスクで分けてフェザー合成する<strong>文字優先（Text-First）設計</strong>を採用し、1x（同一解像度復元）と 2x（超解像）の両方を CLI・GUI で比較できます。コアライブラリは <a href="https://crates.io/crates/doc-restoration">crates.io</a> に独立クレートとして公開済みで、<code>pdfukei</code> 0.10.0 以降での統合（PBI-26）が READY です。</p>
     </section>
 
     <section id="features">
       <h2>特徴</h2>
       <div class="grid">
-        <div class="card"><h3>人間目視が主判断</h3><p>PDF・JPEG・PNG をスライダー分割・並列表示・マスク表示・物理座標同期ズームで比較し、印刷物らしい見やすさを自分の目で判断します。</p></div>
-        <div class="card"><h3>文字優先＋図版保護</h3><p>文字領域に鮮鋭化・超解像を優先適用し、写真・図版・網掛けは保護・穏健パスとフェザー合成で不自然な破綻を抑えます。</p></div>
+        <div class="card"><h3>人間目視が主判断</h3><p>PDF・JPEG・PNG をスライダー分割・並列表示・マスク表示・差分強調・物理座標同期ズームで比較し、印刷物らしい見やすさを自分の目で判断します。</p></div>
+        <div class="card"><h3>文字優先＋網掛け/図版保護</h3><p>文字領域に鮮鋭化・超解像を優先適用し、写真・濃網掛けの黒潰れやモノクロ文字の色転びを抑える保護パスとフェザー合成を備えます。</p></div>
         <div class="card"><h3>1x と 2x 超解像</h3><p>同一解像度の濃淡・輪郭復元（1x）と低解像度スキャンの高精細化（2x）を両対応。PDF 出力は 2x 時も物理寸法を維持します。</p></div>
         <div class="card"><h3>既定ビルドは純 Rust</h3><p>コアと CLI は純 Rust（<code>tract-onnx</code>）を維持し、Tauri v2 のゼロビルド GUI は Workspace メンバで分離します。</p></div>
-        <div class="card"><h3>権利クリーン・非捏造</h3><p>OFL フォント等の合成データのみを使い、外部の過去問 PDF や誤読焼き付きリスクのあるテキスト再描画は使いません。</p></div>
-        <div class="card"><h3>MIT OR Apache-2.0</h3><p>リポジトリはデュアルライセンスです。モデル重みや実スキャン画像は同梱せず、完全ローカルで動作します。</p></div>
+        <div class="card"><h3>権利クリーン・非捏造</h3><p>SIL OFL-1.1 フォント等の合成データのみを使い、外部の過去問 PDF や誤読焼き付きリスクのあるテキスト再描画は使いません。</p></div>
+        <div class="card"><h3>MIT OR Apache-2.0</h3><p>コードと公式モデルはデュアルライセンスです。モデル重みは tarball 外・固定 URL / SHA-256 マニフェストで別配布し、既定経路で外部通信しません。</p></div>
       </div>
     </section>
 
     <section id="results">
-      <h2>ラウンド 1 の実測（参考）</h2>
-      <p>原点回帰前に実施した OCR 基準の test 本評価（160 頁、2 ファミリ各 80 頁、<code>pdfukei 0.9.9</code> の <code>orono-tiny</code> / <code>pp-ocrv6</code>、PBI-24）の抜粋です。</p>
+      <h2>公式モデルと実測（v0.1.0 / v0.1.1）</h2>
+      <p>実スキャン目視確認で <code>go</code> 承認された公式 1x/2x ONNX モデル（<code>MIT OR Apache-2.0</code>、GitHub Release <code>v0.1.0</code> 配布）と、Apple M1（16 GB RAM）・<code>--release</code> 純 Rust <code>Restorer</code> での A4 150 DPI 計測値です。</p>
       <div class="table-scroll">
         <table>
-          <thead><tr><th>手法</th><th>orono-tiny CER</th><th>pp-ocrv6 CER</th><th>H3 字形反転 /1000（second-order-full）</th></tr></thead>
+          <thead><tr><th>model id</th><th>倍率</th><th>tile</th><th>サイズ</th><th>推奨領域</th><th>A4 150 DPI 中央値</th><th>max RSS</th></tr></thead>
           <tbody>
-            <tr><td>identity（無処理）</td><td>0.3484</td><td>0.2919</td><td>0</td></tr>
-            <tr><td>enhance-0.8（古典）</td><td>0.3447</td><td>0.2958</td><td>62.98</td></tr>
-            <tr><td>w24aug（試作 1x、seed 0）</td><td>0.2851</td><td>0.2940</td><td>29.66</td></tr>
+            <tr><td><code>text-first-1x-aux-v0.1.0</code></td><td>1x</td><td>256</td><td>725,538 B</td><td><code>full-page</code></td><td>2833.88 ms (<code>fp</code>) / 2988.54 ms (<code>tf</code>)</td><td>246 MB</td></tr>
+            <tr><td><code>text-first-2x-t128-v0.1.0</code></td><td>2x</td><td>128</td><td>567,351 B</td><td><code>text-first</code></td><td>919.17 ms (<code>fp</code>) / 972.49 ms (<code>tf</code>)</td><td>182 MB</td></tr>
+            <tr><td><code>text-first-2x-t256-v0.1.0</code></td><td>2x</td><td>256</td><td>567,379 B</td><td><code>text-first</code></td><td>1025.83 ms (<code>tf</code>)</td><td>262 MB</td></tr>
           </tbody>
         </table>
       </div>
-      <p><code>orono-tiny</code> の CER は下がりましたが、<code>pp-ocrv6</code> での非有意・挿入+置換ゲート未達・H3 反転率超過により、候補 <code>w24aug</code> は不採用としました。現在は印刷物品質を人間の目で判断できる CLI/GUI と 1x/2x 文字優先設計へ移行しています。</p>
-      <p class="note">詳細と再現手順: <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md">PBI-24 結果メモ</a> / <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md">2026-12-23 設計書</a></p>
+      <p>1 回限り封印解除 <code>test</code> 評価（20 頁、<code>pdfukei-orono-tiny</code>）では、軽劣化 <code>jpeg-rotate</code>（10 頁）において全 4 ニューラル構成で H3 字形忠実度 <strong>1.0000</strong>（退行 0 件）を達成しました。一方、極端な二重劣化 <code>second-order-full</code>（<code>identity</code> CER 0.7827）では macro CER・<code>counter</code>・<code>diacritic</code> を改善した反面、<code>。->、</code> を中心とした H3 退行リスクが残るため、重要文書は目視確認を前提としています。</p>
+      <p class="note">詳細と制限: <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">v0.1.0 評価・ベンチマーク記録</a> / <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/pdfukei-integration.md">pdfukei 連携ガイド</a> / <a href="https://crates.io/crates/doc-restoration">crates.io</a></p>
+      <p class="note">履歴（ラウンド 1 / PBI-24・不採用）: 旧 1x 試作 <code>w24aug</code> は OCR 基準評価（<code>test</code> 160 頁）で <code>pp-ocrv6</code> 非有意・H3 29.66/1000 により不採用としました。詳細は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md">PBI-24 結果メモ</a> を参照してください。</p>
     </section>
 
     <section id="roadmap">
       <h2>ロードマップ（ラウンド 2）</h2>
       <ol class="road">
-        <li>Cargo Workspace と純 Rust コアライブラリ <code>doc-restoration</code> 先行構築（PBI-34）</li>
-        <li>純 Rust PDF/JPEG/PNG パイプラインと CLI（PBI-35）</li>
-        <li>Tauri v2 目視評価デスクトップ GUI（PBI-36）</li>
-        <li>印刷物品質・文字優先の 1x/2x モデル再設計・学習・人間目視評価（PBI-37、連携: PBI-31/32）</li>
-        <li>独立 Rust クレート <code>doc-restoration</code> の公開仕上げ（PBI-25）</li>
-        <li><code>pdfukei</code> 0.10.0 以降での統合（PBI-26）</li>
+        <li>Cargo Workspace と純 Rust コアライブラリ <code>doc-restoration</code> 先行構築（PBI-34） - <strong>完了</strong></li>
+        <li>純 Rust PDF/JPEG/PNG パイプラインと CLI（PBI-35） - <strong>完了</strong></li>
+        <li>Tauri v2 目視評価デスクトップ GUI（PBI-36） - <strong>完了</strong></li>
+        <li>印刷物品質・文字優先の 1x/2x モデル再設計・学習・人間目視評価（PBI-37） - <strong>完了（目視 <code>go</code>）</strong></li>
+        <li>独立 Rust クレート <code>doc-restoration</code> 公開仕上げ（PBI-25） - <strong>完了（<code>v0.1.1</code> 公開済み）</strong></li>
+        <li><code>pdfukei</code> 0.10.0 以降での統合（PBI-26） - <strong>READY</strong></li>
       </ol>
       <p class="note">各項目の状況は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/pbi/README.md">PBI 台帳</a> と <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md">現行設計書</a> を参照してください。</p>
     </section>
@@ -84,7 +86,7 @@
 
   <footer>
     <div class="wrap">
-      <p>doc-restoration-rs · MIT OR Apache-2.0 · <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a> · 構成の参考: <a href="https://github.com/armaniacs/orono-tiny-rs">orono-tiny</a></p>
+      <p>doc-restoration-rs · MIT OR Apache-2.0 · <a href="https://crates.io/crates/doc-restoration">crates.io</a> · <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a> · 構成の参考: <a href="https://github.com/armaniacs/orono-tiny-rs">orono-tiny</a></p>
     </div>
   </footer>
 </body>
