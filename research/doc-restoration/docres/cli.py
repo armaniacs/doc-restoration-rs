@@ -6,7 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import audit, evaluate, external_bench, fonts, generate, infer, tiling
+from . import audit, evaluate, external_bench, fonts, generate, infer, real_capture, region_paths, tiling
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -94,6 +94,27 @@ def _parser() -> argparse.ArgumentParser:
     xm.add_argument("--limit", type=int, default=20)
     xm.add_argument("--max-pages-per-volume", type=int, default=2)
     xm.add_argument("--seed", type=int, default=20261224)
+
+    rb = sub.add_parser("region-bench", help="compare full_page, region_limited, and vertical_rotated paths (PBI-31)")
+    rb.add_argument("--dataset", type=Path, required=True)
+    rb.add_argument("--split", choices=("train", "val"), default="val")
+    rb.add_argument("--cli", type=Path, required=True)
+    rb.add_argument("--models-dir", type=Path, required=True)
+    rb.add_argument("--out", type=Path, required=True)
+    rb.add_argument("--method", default="onnx-1x-aux-fp")
+    rb.add_argument("--limit", type=int, default=20)
+
+    rc = sub.add_parser("real-capture", help="audit or evaluate rights-clean real-capture evaluation sets (PBI-32)")
+    rc_sub = rc.add_subparsers(dest="real_capture_command", required=True)
+    rca = rc_sub.add_parser("audit", help="audit real-capture ledger schema, path, and SHA-256")
+    rca.add_argument("--data-dir", type=Path, required=True)
+    rce = rc_sub.add_parser("eval", help="evaluate real-capture set separately from synthetic test")
+    rce.add_argument("--data-dir", type=Path, required=True)
+    rce.add_argument("--out", type=Path, required=True)
+    rce.add_argument("--cli", type=Path, required=True)
+    rce.add_argument("--models-dir", type=Path, required=True)
+    rce.add_argument("--methods", default=",".join(external_bench.ALL_METHODS))
+    rce.add_argument("--max-shift", type=int, default=8)
     return p
 
 
@@ -126,6 +147,30 @@ def _run_evaluate(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "region-bench":
+            report = region_paths.evaluate_three_paths(
+                args.dataset,
+                args.split,
+                args.cli,
+                args.models_dir,
+                args.out,
+                method_id=args.method,
+                limit=args.limit,
+            )
+            print(f"evaluated {report['pages']} pages across 3 paths -> {args.out}")
+            return 0
+        if args.command == "real-capture":
+            if args.real_capture_command == "audit":
+                audited = real_capture.audit_real_capture_ledger(args.data_dir)
+                print(f"real-capture audit OK ({audited['count']} entries)")
+                return 0
+            methods = [m.strip() for m in args.methods.split(",") if m.strip()]
+            restorer = external_bench.cli_restorer(args.cli, args.models_dir)
+            report = real_capture.evaluate_real_capture_set(
+                args.data_dir, methods, restorer, args.out, max_shift=args.max_shift
+            )
+            print(f"evaluated {report['count']} real captures -> {args.out}")
+            return 0
         if args.command == "external-bench":
             if args.external_command == "fetch-publaynet":
                 manifest = external_bench.fetch_publaynet_validation(
@@ -179,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"audit: {problem}", file=sys.stderr)
         return 1 if problems else 0
     except (generate.GenerationError, evaluate.EvaluationError, external_bench.ExternalBenchError,
+            region_paths.RegionPathError, real_capture.RealCaptureError,
             infer.InferenceError, fonts.FontError, tiling.TilingError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
