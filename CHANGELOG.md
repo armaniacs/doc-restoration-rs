@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
 ### Added
 - One-command idempotent release automation (`make release`, `make release-check`, `make package-check`, and bash 3.2-compatible `scripts/release.sh`) with manifest SHA-256 asset checks, package auditing, git tag/GitHub Release/crates.io idempotency, and CI script syntax/help checks.
+- Automated local home-path leak guard in `.github/workflows/ci.yml` and `scripts/release.sh`.
+
+### Changed
+- Scrubbed local home directory paths from PBI result docs and script examples, generalized repository visibility notes, and bumped workspace version to `0.1.1` (compatible with existing `v0.1.0` official ONNX models).
 
 ## [0.1.0] - 2026-12-24
 

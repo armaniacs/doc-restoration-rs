@@ -600,7 +600,7 @@ async function init() {
     const version = await invoke("get_app_version");
     el("app-version").textContent = `v${version}`;
   } catch {
-    el("app-version").textContent = "v0.1.0";
+    el("app-version").textContent = "v0.1.1";
   }
 
   el("btn-open").addEventListener("click", pickAndAddFiles);
