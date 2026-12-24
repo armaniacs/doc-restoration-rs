@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use doc_restoration::{
-    ClassicalConfig, ModelSpec, RegionPolicy, RestorationError, RestorationMethod, RestoreRequest,
-    Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
+    BackgroundPolicy, ClassicalConfig, ModelSpec, RegionPolicy, RestorationError,
+    RestorationMethod, RestoreRequest, Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
 };
 use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
 #[cfg(feature = "tract")]
@@ -168,11 +168,11 @@ fn bdd_classical_text_first_restores_1x_and_2x_and_protects_photo() {
         let res = restorer
             .restore_image(
                 &page,
-                &RestoreRequest {
+                &RestoreRequest::new(
                     scale,
-                    method: RestorationMethod::Classical(ClassicalConfig::default()),
-                    region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-                },
+                    RestorationMethod::Classical(ClassicalConfig::default()),
+                    RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+                ),
             )
             .unwrap();
         let f = scale.factor() as u32;
@@ -205,11 +205,11 @@ fn bdd_original_mode_and_full_page_and_custom_mask_and_fallback() {
     let orig1 = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::Original,
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Original,
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap();
     assert_eq!(orig1.image.to_rgb8().as_raw(), page.to_rgb8().as_raw());
@@ -217,11 +217,11 @@ fn bdd_original_mode_and_full_page_and_custom_mask_and_fallback() {
     let orig2 = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X2,
-                method: RestorationMethod::Original,
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X2,
+                RestorationMethod::Original,
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap();
     assert_eq!((orig2.image.width(), orig2.image.height()), (256, 128));
@@ -231,11 +231,11 @@ fn bdd_original_mode_and_full_page_and_custom_mask_and_fallback() {
     let fb = restorer
         .restore_image(
             &uniform,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::Classical(ClassicalConfig::default()),
-                region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            ),
         )
         .unwrap();
     assert!(fb.fallback_triggered);
@@ -246,11 +246,11 @@ fn bdd_original_mode_and_full_page_and_custom_mask_and_fallback() {
     let err = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::Classical(ClassicalConfig::default()),
-                region: RegionPolicy::CustomMask(bad_mask),
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::CustomMask(bad_mask),
+            ),
         )
         .unwrap_err();
     assert!(matches!(err, RestorationError::InvalidInput(_)));
@@ -271,11 +271,11 @@ fn bdd_onnx_1x_and_2x_with_sha256_and_warmup() {
     let r1 = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::OnnxModel(s1.clone()),
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::OnnxModel(s1.clone()),
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap();
     assert_eq!((r1.image.width(), r1.image.height()), (128, 64));
@@ -288,11 +288,11 @@ fn bdd_onnx_1x_and_2x_with_sha256_and_warmup() {
     let r2 = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X2,
-                method: RestorationMethod::OnnxModel(s2),
-                region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-            },
+            &RestoreRequest::new(
+                ScaleMode::X2,
+                RestorationMethod::OnnxModel(s2),
+                RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            ),
         )
         .unwrap();
     assert_eq!((r2.image.width(), r2.image.height()), (256, 128));
@@ -302,11 +302,11 @@ fn bdd_onnx_1x_and_2x_with_sha256_and_warmup() {
     let err = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::OnnxModel(s1),
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::OnnxModel(s1),
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap_err();
     assert!(matches!(err, RestorationError::ModelLoadError(_)));
@@ -326,11 +326,11 @@ fn bdd_errors_on_pixel_limit_and_missing_model_and_supports_send_sync_batch() {
     let err = limited
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::Classical(ClassicalConfig::default()),
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap_err();
     assert!(matches!(err, RestorationError::ImageTooLarge { .. }));
@@ -340,11 +340,11 @@ fn bdd_errors_on_pixel_limit_and_missing_model_and_supports_send_sync_batch() {
     let err2 = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::OnnxModel(missing),
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::OnnxModel(missing),
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap_err();
     #[cfg(feature = "tract")]
@@ -356,11 +356,11 @@ fn bdd_errors_on_pixel_limit_and_missing_model_and_supports_send_sync_batch() {
     let pages = vec![page.clone(), page.clone(), page];
     let results = restorer.restore_batch(
         &pages,
-        &RestoreRequest {
-            scale: ScaleMode::X1,
-            method: RestorationMethod::Classical(ClassicalConfig::default()),
-            region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-        },
+        &RestoreRequest::new(
+            ScaleMode::X1,
+            RestorationMethod::Classical(ClassicalConfig::default()),
+            RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+        ),
         |_completed, total| {
             assert_eq!(total, 3);
             done.fetch_add(1, Ordering::Relaxed);
@@ -407,11 +407,11 @@ fn bdd_classical_despeckle_removes_margin_specks_and_preserves_punctuation() {
         let out = restorer
             .restore_image(
                 &page,
-                &RestoreRequest {
+                &RestoreRequest::new(
                     scale,
-                    method: RestorationMethod::Classical(ClassicalConfig::default()),
-                    region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-                },
+                    RestorationMethod::Classical(ClassicalConfig::default()),
+                    RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+                ),
             )
             .unwrap()
             .image
@@ -438,11 +438,11 @@ fn bdd_classical_despeckle_removes_margin_specks_and_preserves_punctuation() {
     let raw_out = restorer
         .restore_image(
             &page,
-            &RestoreRequest {
-                scale: ScaleMode::X1,
-                method: RestorationMethod::Classical(raw_cfg),
-                region: RegionPolicy::FullPage,
-            },
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(raw_cfg),
+                RegionPolicy::FullPage,
+            ),
         )
         .unwrap()
         .image
@@ -451,6 +451,62 @@ fn bdd_classical_despeckle_removes_margin_specks_and_preserves_punctuation() {
         raw_out.get_pixel(12, 12)[0] < 90,
         "speck must remain when despeckle_max_area == 0"
     );
+}
+
+#[test]
+fn bdd_background_policy_whitens_margins_and_respects_keep_original() {
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+    let page = synthetic_page();
+
+    for scale in [ScaleMode::X1, ScaleMode::X2] {
+        let f = scale.factor() as u32;
+        for region in [
+            RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            RegionPolicy::FullPage,
+        ] {
+            let is_text_first = matches!(region, RegionPolicy::TextPrioritized(_));
+            let white_out = restorer
+                .restore_image(
+                    &page,
+                    &RestoreRequest::new(
+                        scale,
+                        RestorationMethod::Classical(ClassicalConfig::default()),
+                        region,
+                    )
+                    .with_background(BackgroundPolicy::WhitenPaper),
+                )
+                .unwrap()
+                .image
+                .to_rgb8();
+            assert_eq!(
+                white_out.get_pixel(2 * f, 2 * f).0,
+                [255, 255, 255],
+                "margin must be pure white for {scale:?} (text_first={is_text_first})"
+            );
+            if scale == ScaleMode::X1 && is_text_first {
+                assert_eq!(
+                    white_out.get_pixel(96, 32).0,
+                    [205, 85, 45],
+                    "saturated photo interior must stay untouched"
+                );
+            }
+        }
+    }
+
+    let kept_out = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            )
+            .with_background(BackgroundPolicy::KeepOriginal),
+        )
+        .unwrap()
+        .image
+        .to_rgb8();
+    assert_eq!(kept_out.get_pixel(2, 60).0, [236, 234, 228]);
 }
 
 #[cfg(feature = "tract")]
@@ -475,11 +531,11 @@ fn bdd_opt_in_official_manifest_real_models_e2e() {
         let res = restorer
             .restore_image(
                 &page,
-                &RestoreRequest {
-                    scale: entry.scale,
-                    method: RestorationMethod::OnnxModel(spec),
-                    region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-                },
+                &RestoreRequest::new(
+                    entry.scale,
+                    RestorationMethod::OnnxModel(spec),
+                    RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+                ),
             )
             .unwrap_or_else(|e| panic!("failed to restore with {}: {e}", entry.id));
         let f = entry.scale.factor() as u32;

@@ -2,8 +2,8 @@
 //!
 //! ```
 //! use doc_restoration::{
-//!     ClassicalConfig, ModelManifest, RegionPolicy, RestorationMethod, RestoreRequest,
-//!     Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
+//!     BackgroundPolicy, ClassicalConfig, ModelManifest, RegionPolicy, RestorationMethod,
+//!     RestoreRequest, Restorer, RestorerConfig, ScaleMode, TextRegionConfig,
 //! };
 //! use image::{DynamicImage, Rgb, RgbImage};
 //!
@@ -12,11 +12,11 @@
 //!
 //! let restorer = Restorer::new(RestorerConfig::default()).unwrap();
 //! let img = DynamicImage::ImageRgb8(RgbImage::from_pixel(32, 32, Rgb([240, 240, 240])));
-//! let res = restorer.restore_image(&img, &RestoreRequest {
-//!     scale: ScaleMode::X1,
-//!     method: RestorationMethod::Classical(ClassicalConfig::default()),
-//!     region: RegionPolicy::TextPrioritized(TextRegionConfig::default()),
-//! }).unwrap();
+//! let res = restorer.restore_image(&img, &RestoreRequest::new(
+//!     ScaleMode::X1,
+//!     RestorationMethod::Classical(ClassicalConfig::default()),
+//!     RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+//! ).with_background(BackgroundPolicy::WhitenPaper)).unwrap();
 //! assert_eq!((res.image.width(), res.image.height()), (32, 32));
 //! ```
 
@@ -25,6 +25,7 @@ pub mod error;
 pub mod manifest;
 mod mask;
 mod onnx;
+mod paper;
 pub mod restorer;
 #[cfg(any(feature = "tract", test))]
 mod tiling;
@@ -34,7 +35,7 @@ pub use error::RestorationError;
 pub use manifest::{ModelEntry, ModelManifest, MANIFEST_SCHEMA_VERSION, OFFICIAL_MANIFEST_JSON};
 pub use restorer::Restorer;
 pub use types::{
-    ClassicalConfig, ClassicalPreset, MaskStats, ModelSource, ModelSpec, RegionPolicy,
-    RestorationMethod, RestorationResult, RestoreRequest, RestorerConfig, ScaleMode,
+    BackgroundPolicy, ClassicalConfig, ClassicalPreset, MaskStats, ModelSource, ModelSpec,
+    RegionPolicy, RestorationMethod, RestorationResult, RestoreRequest, RestorerConfig, ScaleMode,
     TextRegionConfig,
 };

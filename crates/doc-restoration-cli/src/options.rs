@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use doc_restoration::{
-    ClassicalConfig, ModelSpec, RegionPolicy, RestorationMethod, RestoreRequest, ScaleMode,
-    TextRegionConfig,
+    BackgroundPolicy, ClassicalConfig, ModelSpec, RegionPolicy, RestorationMethod, RestoreRequest,
+    ScaleMode, TextRegionConfig,
 };
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +64,8 @@ pub struct RestoreOptions {
     pub scale: ScaleMode,
     pub method: MethodChoice,
     pub region: RegionChoice,
+    #[serde(default)]
+    pub background: BackgroundPolicy,
     pub classical: ClassicalConfig,
     pub text_region: TextRegionConfig,
     pub dpi: f32,
@@ -79,6 +81,7 @@ impl Default for RestoreOptions {
             scale: ScaleMode::X1,
             method: MethodChoice::Classical,
             region: RegionChoice::TextFirst,
+            background: BackgroundPolicy::WhitenPaper,
             classical: ClassicalConfig::default(),
             text_region: TextRegionConfig::default(),
             dpi: 150.0,
@@ -156,6 +159,7 @@ impl RestoreOptions {
             scale: self.scale,
             method,
             region,
+            background: self.background,
         }
     }
 }

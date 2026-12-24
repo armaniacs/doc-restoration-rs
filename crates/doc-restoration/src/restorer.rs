@@ -7,14 +7,17 @@ use rayon::prelude::*;
 
 use crate::classical::{
     box_blur_f32, despeckle_isolated_paper_specks, restore_classical_1x, restore_classical_2x,
-    upscale_original_2x,
+    rgb_luma, upscale_original_2x,
 };
 use crate::error::RestorationError;
-use crate::mask::{estimate_text_mask, feather_blend};
+use crate::mask::{
+    estimate_halftone_guard, estimate_text_mask, estimate_text_mask_with_halftone, feather_blend,
+};
 use crate::onnx::PlanCache;
+use crate::paper::{analyze_paper_and_protection, snap_near_white_paper, whiten_paper_background};
 use crate::types::{
-    MaskStats, ModelSpec, RegionPolicy, RestorationMethod, RestorationResult, RestoreRequest,
-    RestorerConfig, ScaleMode, TextRegionConfig,
+    BackgroundPolicy, MaskStats, ModelSpec, RegionPolicy, RestorationMethod, RestorationResult,
+    RestoreRequest, RestorerConfig, ScaleMode, TextRegionConfig,
 };
 
 /// Thread-safe (`Send + Sync`) entry point for 1x/2x text-first document restoration.
@@ -87,11 +90,27 @@ impl Restorer {
             _ => Cow::Borrowed(&rgb),
         };
 
+        let need_lumas = matches!(&req.region, RegionPolicy::TextPrioritized(_))
+            || (req.background == BackgroundPolicy::WhitenPaper
+                && !matches!(req.method, RestorationMethod::Original));
+        let precomputed = if need_lumas {
+            let (w, h) = (working_rgb.width() as usize, working_rgb.height() as usize);
+            let lumas: Vec<f32> = working_rgb.pixels().map(|p| rgb_luma(p.0)).collect();
+            let (ht_core, ht_guard) = estimate_halftone_guard(&lumas, w, h);
+            Some((lumas, ht_core, ht_guard))
+        } else {
+            None
+        };
+
         let (mask_opt, mask_stats) = match &req.region {
             RegionPolicy::FullPage => (None, None),
             RegionPolicy::TextPrioritized(tcfg) => {
                 tcfg.validate()?;
-                let (mask, stats) = estimate_text_mask(&working_rgb, tcfg);
+                let (lumas, ht_core, ht_guard) = precomputed
+                    .as_ref()
+                    .expect("precomputed luminance must exist for TextPrioritized");
+                let (mask, stats) =
+                    estimate_text_mask_with_halftone(&working_rgb, tcfg, lumas, ht_core, ht_guard);
                 (Some(mask), Some(stats))
             }
             RegionPolicy::CustomMask(mask) => {
@@ -136,9 +155,25 @@ impl Restorer {
                     clamp_invented_chroma(&working_rgb, &raw, req.scale)
                 }
             };
-            match mask_opt {
-                Some(ref mask) => feather_blend(&text_path, &bg, mask),
-                None => text_path,
+            if req.background == BackgroundPolicy::WhitenPaper {
+                let (lumas, _, ht_guard) = precomputed
+                    .as_ref()
+                    .expect("precomputed luminance must exist for WhitenPaper");
+                let analysis = analyze_paper_and_protection(&working_rgb, lumas, ht_guard);
+                let mut out = match mask_opt {
+                    Some(ref mask) => {
+                        let bg_clean = whiten_paper_background(&bg, &analysis, req.scale);
+                        feather_blend(&text_path, &bg_clean, mask)
+                    }
+                    None => text_path,
+                };
+                snap_near_white_paper(&mut out, &analysis, req.scale);
+                out
+            } else {
+                match mask_opt {
+                    Some(ref mask) => feather_blend(&text_path, &bg, mask),
+                    None => text_path,
+                }
             }
         };
 

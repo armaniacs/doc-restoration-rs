@@ -294,12 +294,43 @@ impl RestorerConfig {
     }
 }
 
+/// Paper-background whitening policy for printer-friendly output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackgroundPolicy {
+    /// Preserve the raw background path without print-white paper normalization.
+    KeepOriginal,
+    /// Normalize blank paper margins and scanner shading to pure white (`RGB(255, 255, 255)`)
+    /// while protecting saturated graphics, dense halftones, and shaded gray figures.
+    #[default]
+    WhitenPaper,
+}
+
 /// Request parameters for a single restoration call.
 #[derive(Debug, Clone)]
 pub struct RestoreRequest {
     pub scale: ScaleMode,
     pub method: RestorationMethod,
     pub region: RegionPolicy,
+    pub background: BackgroundPolicy,
+}
+
+impl RestoreRequest {
+    /// Builds a restoration request using the default printer-friendly paper policy.
+    pub fn new(scale: ScaleMode, method: RestorationMethod, region: RegionPolicy) -> Self {
+        Self {
+            scale,
+            method,
+            region,
+            background: BackgroundPolicy::default(),
+        }
+    }
+
+    /// Overrides the paper-background whitening policy for this request.
+    pub fn with_background(mut self, background: BackgroundPolicy) -> Self {
+        self.background = background;
+        self
+    }
 }
 
 /// Summary statistics for the soft text mask used during blending.

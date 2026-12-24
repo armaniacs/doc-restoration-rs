@@ -216,7 +216,23 @@
         () => el("right-despeckle").checked && el("status-text").textContent.startsWith("準備完了"),
         10000
       );
-      return `divider=${afterLeft}, mask=${maskDims}, diff=ok, preset=ok, despeckle=ok`;
+
+      assert(el("right-whiten-bg").checked === true, "right-whiten-bg should default to checked");
+      el("right-whiten-bg").checked = false;
+      el("right-whiten-bg").dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(
+        "whiten-bg off applied",
+        () => !el("right-whiten-bg").checked && el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      el("right-whiten-bg").checked = true;
+      el("right-whiten-bg").dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(
+        "whiten-bg on restored",
+        () => el("right-whiten-bg").checked && el("status-text").textContent.startsWith("準備完了"),
+        10000
+      );
+      return `divider=${afterLeft}, mask=${maskDims}, diff=ok, preset=ok, despeckle=ok, whitenBg=ok`;
     });
 
     await runCheck("scale_2x_physical_sync_zoom_and_pan", async () => {
