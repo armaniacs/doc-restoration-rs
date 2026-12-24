@@ -10,7 +10,7 @@ use crate::types::{MaskStats, TextRegionConfig};
 /// Detects large dense dark/halftone regions (e.g. shaded exam maps, solid fills, photos)
 /// so text-first restoration preserves them verbatim instead of crushing or hallucinating.
 /// Returns `(large_core, dilated_guard)`.
-fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec<bool>, Vec<bool>) {
+pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec<bool>, Vec<bool>) {
     let total = w * h;
     if total < 500 || w < 16 || h < 16 {
         return (vec![false; total], vec![false; total]);
@@ -96,6 +96,31 @@ fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec<bool>, Vec
 pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (GrayImage, MaskStats) {
     let (w_u32, h_u32) = img.dimensions();
     let (w, h) = (w_u32 as usize, h_u32 as usize);
+    if w * h == 0 {
+        return (
+            GrayImage::new(w_u32, h_u32),
+            MaskStats {
+                mean_weight: 0.0,
+                text_pixel_ratio: 0.0,
+                fallback_triggered: true,
+            },
+        );
+    }
+    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+    let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
+    estimate_text_mask_with_halftone(img, cfg, &lumas, &halftone_core, &halftone_guard)
+}
+
+/// Variant of `estimate_text_mask` reusing precomputed luminance and halftone guard planes.
+pub(crate) fn estimate_text_mask_with_halftone(
+    img: &RgbImage,
+    cfg: &TextRegionConfig,
+    lumas: &[f32],
+    halftone_core: &[bool],
+    halftone_guard: &[bool],
+) -> (GrayImage, MaskStats) {
+    let (w_u32, h_u32) = img.dimensions();
+    let (w, h) = (w_u32 as usize, h_u32 as usize);
     let total = w * h;
     if total == 0 {
         return (
@@ -108,9 +133,7 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
         );
     }
 
-    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
-    let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
-    let bg = estimate_paper_bg_f32(&lumas, w, h, 8);
+    let bg = estimate_paper_bg_f32(lumas, w, h, 8);
     let mut seed = vec![0.0f32; total];
     let mut idx = 0usize;
     for y in 0..h {

@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use doc_restoration::{ClassicalConfig, ClassicalPreset, Restorer, RestorerConfig, ScaleMode};
+use doc_restoration::{
+    BackgroundPolicy, ClassicalConfig, ClassicalPreset, Restorer, RestorerConfig, ScaleMode,
+};
 use doc_restoration_cli::{
     inspect_input, load_page, preview_page, restore_file, AppError, DocumentInfo, MethodChoice,
     PageGeometry, RegionChoice, RestoreOptions, RestoreSummary,
@@ -93,6 +95,7 @@ struct PreviewCacheKey {
     scale: u8,
     method_key: String,
     region_key: String,
+    whiten_bg: bool,
 }
 
 struct AppState {
@@ -128,6 +131,8 @@ struct GuiSideOptions {
     strength: Option<String>,
     #[serde(default = "default_true")]
     despeckle: bool,
+    #[serde(default = "default_true")]
+    whiten_bg: bool,
     model_path: Option<String>,
     expected_sha256: Option<String>,
     region: String,
@@ -202,6 +207,11 @@ impl GuiSideOptions {
             scale,
             method,
             region,
+            background: if self.whiten_bg {
+                BackgroundPolicy::WhitenPaper
+            } else {
+                BackgroundPolicy::KeepOriginal
+            },
             classical,
             dpi: self.dpi,
             jpeg_quality: self.jpeg_quality,
@@ -439,6 +449,23 @@ fn load_page_cached(
     Ok(loaded)
 }
 
+fn make_preview_cache_key(
+    path: &str,
+    page: usize,
+    gui_opts: &GuiSideOptions,
+    scale: ScaleMode,
+) -> PreviewCacheKey {
+    PreviewCacheKey {
+        path: path.to_string(),
+        page,
+        dpi_bits: gui_opts.dpi.to_bits(),
+        scale: scale.factor() as u8,
+        method_key: gui_opts.cache_method_key(),
+        region_key: gui_opts.region.clone(),
+        whiten_bg: gui_opts.whiten_bg,
+    }
+}
+
 fn render_side_cached(
     state: &AppState,
     path: &str,
@@ -447,14 +474,7 @@ fn render_side_cached(
     gui_opts: &GuiSideOptions,
 ) -> Result<SideRenderPayload, String> {
     let opts = gui_opts.to_restore_options(None)?;
-    let key = PreviewCacheKey {
-        path: path.to_string(),
-        page,
-        dpi_bits: gui_opts.dpi.to_bits(),
-        scale: opts.scale.factor() as u8,
-        method_key: gui_opts.cache_method_key(),
-        region_key: gui_opts.region.clone(),
-    };
+    let key = make_preview_cache_key(path, page, gui_opts, opts.scale);
     {
         let mut cache = state
             .preview_cache
@@ -704,6 +724,7 @@ mod tests {
             method: method.to_string(),
             strength: None,
             despeckle: true,
+            whiten_bg: true,
             model_path: None,
             expected_sha256: None,
             region: region.to_string(),
@@ -857,6 +878,27 @@ mod tests {
                 .classical
                 .despeckle_max_area,
             0
+        );
+
+        let mut no_white = sample_side("1x", "classical", "text-first");
+        no_white.whiten_bg = false;
+        assert_eq!(
+            no_white
+                .to_restore_options(None)
+                .expect("no_white opts")
+                .background,
+            BackgroundPolicy::KeepOriginal
+        );
+        assert_eq!(
+            standard
+                .to_restore_options(None)
+                .expect("standard opts")
+                .background,
+            BackgroundPolicy::WhitenPaper
+        );
+        assert_ne!(
+            make_preview_cache_key("exam.pdf", 1, &standard, ScaleMode::X1),
+            make_preview_cache_key("exam.pdf", 1, &no_white, ScaleMode::X1)
         );
     }
 

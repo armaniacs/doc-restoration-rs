@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use doc_restoration::{ClassicalConfig, ClassicalPreset, ScaleMode};
+use doc_restoration::{BackgroundPolicy, ClassicalConfig, ClassicalPreset, ScaleMode};
 use doc_restoration_cli::{
     compare_file, inspect_input, parse_compare_methods, restore_file, AppError, MethodChoice,
     RegionChoice, RestoreOptions,
@@ -109,6 +109,8 @@ enum Commands {
         strength: CliStrength,
         #[arg(long = "no-despeckle")]
         no_despeckle: bool,
+        #[arg(long = "no-whiten-bg")]
+        no_whiten_bg: bool,
         #[arg(long)]
         pages: Option<String>,
         #[arg(long, default_value_t = 150.0)]
@@ -132,6 +134,8 @@ enum Commands {
         strength: CliStrength,
         #[arg(long = "no-despeckle")]
         no_despeckle: bool,
+        #[arg(long = "no-whiten-bg")]
+        no_whiten_bg: bool,
         #[arg(long = "tile-size", default_value_t = 256)]
         tile_size: usize,
         #[arg(long, default_value_t = 16)]
@@ -188,6 +192,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             region,
             strength,
             no_despeckle,
+            no_whiten_bg,
             pages,
             dpi,
             jpeg_quality,
@@ -217,6 +222,11 @@ fn run(cli: Cli) -> Result<(), AppError> {
                 scale: scale.into(),
                 method: method_choice,
                 region: region.into(),
+                background: if no_whiten_bg {
+                    BackgroundPolicy::KeepOriginal
+                } else {
+                    BackgroundPolicy::WhitenPaper
+                },
                 classical,
                 dpi,
                 jpeg_quality,
@@ -248,6 +258,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             region,
             strength,
             no_despeckle,
+            no_whiten_bg,
             tile_size,
             overlap,
             pages,
@@ -261,6 +272,11 @@ fn run(cli: Cli) -> Result<(), AppError> {
             let opts = RestoreOptions {
                 scale: scale.into(),
                 region: region.into(),
+                background: if no_whiten_bg {
+                    BackgroundPolicy::KeepOriginal
+                } else {
+                    BackgroundPolicy::WhitenPaper
+                },
                 classical,
                 dpi,
                 pages,

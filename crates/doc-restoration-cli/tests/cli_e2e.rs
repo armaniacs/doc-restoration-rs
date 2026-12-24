@@ -412,3 +412,59 @@ fn shared_pipeline_preview_progress_and_cancel_work() {
     assert!(res.is_err());
     assert!(!cancel_out.exists());
 }
+
+#[test]
+fn bdd_cli_whiten_bg_default_and_no_whiten_bg_flag() {
+    let tmp = TempDir::new().unwrap();
+    let in_png = tmp.path().join("scan.png");
+    let out_white = tmp.path().join("white.png");
+    let out_kept = tmp.path().join("kept.png");
+    synthetic_rgb(120, 96).save(&in_png).unwrap();
+
+    assert!(Command::new(cli_bin())
+        .args([
+            "restore",
+            in_png.to_str().unwrap(),
+            "-o",
+            out_white.to_str().unwrap(),
+            "--scale",
+            "1x",
+            "--method",
+            "classical",
+            "--region",
+            "text-first",
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let white_img = image::open(&out_white).unwrap().to_rgb8();
+    let wp = white_img.get_pixel(2, 2).0;
+    assert!(
+        wp[0] >= 252 && wp[1] >= 252 && wp[2] >= 252,
+        "default restore must whiten margin, got {wp:?}"
+    );
+
+    assert!(Command::new(cli_bin())
+        .args([
+            "restore",
+            in_png.to_str().unwrap(),
+            "-o",
+            out_kept.to_str().unwrap(),
+            "--scale",
+            "1x",
+            "--method",
+            "classical",
+            "--region",
+            "text-first",
+            "--no-whiten-bg",
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let kept_img = image::open(&out_kept).unwrap().to_rgb8();
+    let kp = kept_img.get_pixel(2, 2).0;
+    assert!(
+        kp[0] < 245,
+        "--no-whiten-bg must preserve original margin tone, got {kp:?}"
+    );
+}

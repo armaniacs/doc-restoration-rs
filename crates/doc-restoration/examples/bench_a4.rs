@@ -225,21 +225,21 @@ fn run_all(cfg: &BenchConfig) -> Result<(), Box<dyn std::error::Error + Send + S
     let mut matched = false;
     if wants("classical-1x") {
         matched = true;
-        let req = RestoreRequest {
-            scale: ScaleMode::X1,
-            method: RestorationMethod::Classical(ClassicalConfig::default()),
-            region: region.clone(),
-        };
+        let req = RestoreRequest::new(
+            ScaleMode::X1,
+            RestorationMethod::Classical(ClassicalConfig::default()),
+            region.clone(),
+        );
         let sz = cfg.override_size.unwrap_or((1240, 1754));
         measure_target("classical-1x", &req, sz, region_label, cfg)?;
     }
     if wants("classical-2x") {
         matched = true;
-        let req = RestoreRequest {
-            scale: ScaleMode::X2,
-            method: RestorationMethod::Classical(ClassicalConfig::default()),
-            region: region.clone(),
-        };
+        let req = RestoreRequest::new(
+            ScaleMode::X2,
+            RestorationMethod::Classical(ClassicalConfig::default()),
+            region.clone(),
+        );
         let sz = cfg.override_size.unwrap_or((620, 877));
         measure_target("classical-2x", &req, sz, region_label, cfg)?;
     }
@@ -264,11 +264,11 @@ fn run_all(cfg: &BenchConfig) -> Result<(), Box<dyn std::error::Error + Send + S
                     ScaleMode::X2 => (620, 877),
                 };
                 let sz = cfg.override_size.unwrap_or(default_sz);
-                let req = RestoreRequest {
-                    scale: entry.scale,
-                    method: RestorationMethod::OnnxModel(spec),
-                    region: region.clone(),
-                };
+                let req = RestoreRequest::new(
+                    entry.scale,
+                    RestorationMethod::OnnxModel(spec),
+                    region.clone(),
+                );
                 measure_target(&entry.id, &req, sz, region_label, cfg)?;
             }
         }

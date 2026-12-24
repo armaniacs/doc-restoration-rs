@@ -39,11 +39,11 @@ impl DocumentRestorationAdapter {
         })?);
         Ok(Self {
             restorer,
-            request: RestoreRequest {
+            request: RestoreRequest::new(
                 scale,
-                method: RestorationMethod::Classical(ClassicalConfig::default()),
+                RestorationMethod::Classical(ClassicalConfig::default()),
                 region,
-            },
+            ),
         })
     }
 
@@ -69,11 +69,7 @@ impl DocumentRestorationAdapter {
         restorer.warmup(&spec)?;
         Ok(Self {
             restorer,
-            request: RestoreRequest {
-                scale: spec.scale,
-                method: RestorationMethod::OnnxModel(spec),
-                region,
-            },
+            request: RestoreRequest::new(spec.scale, RestorationMethod::OnnxModel(spec), region),
         })
     }
 

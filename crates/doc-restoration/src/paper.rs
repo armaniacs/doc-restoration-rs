@@ -1,0 +1,696 @@
+//! Pure-Rust print-ready paper background estimation and protection-aware whitening.
+//!
+//! Separates a scanned page into:
+//! - blank paper margins / scanner shading (whitened to pure `RGB(255, 255, 255)`),
+//! - protected regions (saturated graphics, colored marks, dense halftones, shaded gray fills),
+//! - dark ink strokes (left for text-path restoration without bleaching).
+
+use image::{Rgb, RgbImage};
+
+use crate::classical::{box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma};
+use crate::types::ScaleMode;
+
+/// Full-resolution (1x input grid) paper surface and figure-protection analysis.
+pub(crate) struct PaperAnalysis {
+    pub paper_surface: Vec<f32>,
+    pub protect: Vec<f32>,
+    pub noise_sigma: f32,
+    pub width: usize,
+    pub height: usize,
+}
+
+#[inline]
+fn smoothstep(x: f32, edge0: f32, edge1: f32) -> f32 {
+    let span = (edge1 - edge0).max(1e-6);
+    let t = ((x - edge0) / span).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn erode_min_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let neg: Vec<f32> = src.iter().map(|&v| -v).collect();
+    dilate_max_f32(&neg, width, height, radius)
+        .into_iter()
+        .map(|v| -v)
+        .collect()
+}
+
+#[inline]
+fn sample_bilinear(
+    plane: &[f32],
+    src_w: usize,
+    src_h: usize,
+    dst_x: usize,
+    dst_y: usize,
+    dst_w: usize,
+    dst_h: usize,
+) -> f32 {
+    if src_w == dst_w && src_h == dst_h {
+        return plane[dst_y * src_w + dst_x];
+    }
+    let fx =
+        ((dst_x as f32 + 0.5) * (src_w as f32 / dst_w as f32) - 0.5).clamp(0.0, (src_w - 1) as f32);
+    let fy =
+        ((dst_y as f32 + 0.5) * (src_h as f32 / dst_h as f32) - 0.5).clamp(0.0, (src_h - 1) as f32);
+    let x0 = fx.floor() as usize;
+    let y0 = fy.floor() as usize;
+    let x1 = (x0 + 1).min(src_w - 1);
+    let y1 = (y0 + 1).min(src_h - 1);
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    let v00 = plane[y0 * src_w + x0];
+    let v10 = plane[y0 * src_w + x1];
+    let v01 = plane[y1 * src_w + x0];
+    let v11 = plane[y1 * src_w + x1];
+    let top = v00 + (v10 - v00) * tx;
+    let bot = v01 + (v11 - v01) * tx;
+    top + (bot - top) * ty
+}
+
+fn solve_3x3(m: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
+    let det = |a: [[f64; 3]; 3]| -> f64 {
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+            - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    };
+    let d = det(m);
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let mut mx = m;
+    let mut my = m;
+    let mut mz = m;
+    for r in 0..3 {
+        mx[r][0] = rhs[r];
+        my[r][1] = rhs[r];
+        mz[r][2] = rhs[r];
+    }
+    Some([det(mx) / d, det(my) / d, det(mz) / d])
+}
+
+fn fit_plane(samples: &[(f64, f64, f64)]) -> [f64; 3] {
+    if samples.len() < 4 {
+        if samples.is_empty() {
+            return [1.0, 0.0, 0.0];
+        }
+        let mut vals: Vec<f64> = samples.iter().map(|s| s.2).collect();
+        vals.sort_by(|a, b| a.total_cmp(b));
+        return [vals[vals.len() / 2], 0.0, 0.0];
+    }
+    let mut s00 = 0.0;
+    let mut s01 = 0.0;
+    let mut s02 = 0.0;
+    let mut s11 = 0.0;
+    let mut s12 = 0.0;
+    let mut s22 = 0.0;
+    let mut r0 = 0.0;
+    let mut r1 = 0.0;
+    let mut r2 = 0.0;
+    for &(x, y, z) in samples {
+        s00 += 1.0;
+        s01 += x;
+        s02 += y;
+        s11 += x * x;
+        s12 += x * y;
+        s22 += y * y;
+        r0 += z;
+        r1 += x * z;
+        r2 += y * z;
+    }
+    let m = [[s00, s01, s02], [s01, s11, s12], [s02, s12, s22]];
+    solve_3x3(m, [r0, r1, r2]).unwrap_or_else(|| {
+        let mut vals: Vec<f64> = samples.iter().map(|s| s.2).collect();
+        vals.sort_by(|a, b| a.total_cmp(b));
+        [vals[vals.len() / 2], 0.0, 0.0]
+    })
+}
+
+fn percentile_sorted(vals: &mut [f32], q: f32) -> f32 {
+    if vals.is_empty() {
+        return 1.0;
+    }
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let idx = ((vals.len() - 1) as f32 * q.clamp(0.0, 1.0)).round() as usize;
+    vals[idx.min(vals.len() - 1)]
+}
+
+fn estimate_plane_coarse(
+    luma_smooth: &[f32],
+    chroma_c: &[f32],
+    halftone_c: &[bool],
+    cw: usize,
+    ch: usize,
+) -> Vec<f32> {
+    let gx = 8usize.min(cw);
+    let gy = 8usize.min(ch);
+    let mut samples: Vec<(f64, f64, f64)> = Vec::with_capacity(gx * gy);
+    let mut vals: Vec<f32> = Vec::new();
+
+    for by in 0..gy {
+        let y0 = by * ch / gy;
+        let y1 = ((by + 1) * ch / gy).max(y0 + 1).min(ch);
+        for bx in 0..gx {
+            let x0 = bx * cw / gx;
+            let x1 = ((bx + 1) * cw / gx).max(x0 + 1).min(cw);
+            vals.clear();
+            let mut sx = 0.0f64;
+            let mut sy = 0.0f64;
+            let mut n = 0usize;
+            for cy in y0..y1 {
+                let row = cy * cw;
+                for cx in x0..x1 {
+                    let i = row + cx;
+                    if chroma_c[i] <= 0.05 && !halftone_c[i] {
+                        vals.push(luma_smooth[i]);
+                        sx += (cx as f64 + 0.5) / cw as f64 - 0.5;
+                        sy += (cy as f64 + 0.5) / ch as f64 - 0.5;
+                        n += 1;
+                    }
+                }
+            }
+            if n > 0 {
+                let p85 = percentile_sorted(&mut vals, 0.85) as f64;
+                samples.push((sx / n as f64, sy / n as f64, p85));
+            }
+        }
+    }
+
+    let first = fit_plane(&samples);
+    let kept: Vec<(f64, f64, f64)> = samples
+        .iter()
+        .copied()
+        .filter(|&(x, y, z)| z - (first[0] + first[1] * x + first[2] * y) >= -0.035)
+        .collect();
+    let coeff = if kept.len() >= 4 {
+        fit_plane(&kept)
+    } else {
+        first
+    };
+
+    let mut plane = vec![0.0f32; cw * ch];
+    for cy in 0..ch {
+        let ny = (cy as f64 + 0.5) / ch as f64 - 0.5;
+        let row = cy * cw;
+        for cx in 0..cw {
+            let nx = (cx as f64 + 0.5) / cw as f64 - 0.5;
+            plane[row + cx] = (coeff[0] + coeff[1] * nx + coeff[2] * ny) as f32;
+        }
+    }
+    plane
+}
+
+fn detect_shaded_boxes_coarse(
+    luma_c: &[f32],
+    plane: &[f32],
+    chroma_c: &[f32],
+    ink_frac_c: &[f32],
+    halftone_c: &[bool],
+    cw: usize,
+    ch: usize,
+) -> Vec<f32> {
+    let total = cw * ch;
+    let mut cand = vec![false; total];
+    for i in 0..total {
+        let drop = plane[i] - luma_c[i];
+        let is_shaded = (0.032..=0.95).contains(&drop)
+            && chroma_c[i] <= 0.06
+            && (drop >= 0.35 || ink_frac_c[i] < 0.22);
+        if is_shaded {
+            cand[i] = true;
+        }
+    }
+
+    let mut visited = vec![false; total];
+    let mut kept_raw = vec![0.0f32; total];
+    let mut queue = Vec::new();
+    for start in 0..total {
+        if !cand[start] || visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        queue.clear();
+        queue.push(start);
+        let mut head = 0usize;
+        let sx = start % cw;
+        let sy = start / cw;
+        let mut min_x = sx;
+        let mut max_x = sx;
+        let mut min_y = sy;
+        let mut max_y = sy;
+        let mut touch_left = false;
+        let mut touch_right = false;
+        let mut touch_top = false;
+        let mut touch_bottom = false;
+        let mut adj_halftone = false;
+        let mut jump_sum = 0.0f32;
+        let mut jump_count = 0usize;
+
+        while head < queue.len() {
+            let cur = queue[head];
+            head += 1;
+            let cx = cur % cw;
+            let cy = cur / cw;
+            min_x = min_x.min(cx);
+            max_x = max_x.max(cx);
+            min_y = min_y.min(cy);
+            max_y = max_y.max(cy);
+            if cx == 0 {
+                touch_left = true;
+            }
+            if cx + 1 == cw {
+                touch_right = true;
+            }
+            if cy == 0 {
+                touch_top = true;
+            }
+            if cy + 1 == ch {
+                touch_bottom = true;
+            }
+
+            let nbrs = [
+                (cy > 0).then(|| cur - cw),
+                (cy + 1 < ch).then(|| cur + cw),
+                (cx > 0).then(|| cur - 1),
+                (cx + 1 < cw).then(|| cur + 1),
+            ];
+            for n in nbrs.into_iter().flatten() {
+                if halftone_c[n] {
+                    adj_halftone = true;
+                }
+                if cand[n] {
+                    if !visited[n] {
+                        visited[n] = true;
+                        queue.push(n);
+                    }
+                } else if chroma_c[n] <= 0.06 {
+                    jump_sum += luma_c[n] - luma_c[cur];
+                    jump_count += 1;
+                }
+            }
+        }
+
+        let area = queue.len();
+        let bbox_w = max_x - min_x + 1;
+        let bbox_h = max_y - min_y + 1;
+        if area < 20 || bbox_w < 4 || bbox_h < 4 {
+            continue;
+        }
+        let spans_opposite = (touch_left && touch_right) || (touch_top && touch_bottom);
+        let mean_jump = if jump_count > 0 {
+            jump_sum / jump_count as f32
+        } else {
+            0.0
+        };
+        if adj_halftone || (!spans_opposite && mean_jump >= 0.022) {
+            for &idx in &queue {
+                kept_raw[idx] = 1.0;
+            }
+        }
+    }
+
+    if !kept_raw.iter().any(|&v| v > 0.0) {
+        return kept_raw;
+    }
+    // Close small interior gaps inside shaded fills/stipples without bloating outer margins.
+    erode_min_f32(&dilate_max_f32(&kept_raw, cw, ch, 2), cw, ch, 2)
+}
+
+fn estimate_noise_sigma(lumas: &[f32], paper_surface: &[f32], protect: &[f32]) -> f32 {
+    let mut devs = Vec::new();
+    let step = (lumas.len() / 16_384).max(1);
+    for i in (0..lumas.len()).step_by(step) {
+        if protect[i] < 0.05 {
+            let diff = paper_surface[i] - lumas[i];
+            if diff.abs() <= 0.12 {
+                devs.push(diff.abs());
+            }
+        }
+    }
+    if devs.len() < 16 {
+        return 0.015;
+    }
+    devs.sort_by(|a, b| a.total_cmp(b));
+    let mad = devs[devs.len() / 2];
+    (1.4826 * mad).clamp(0.005, 0.06)
+}
+
+/// Analyzes page-scale illumination and protects color graphics, dense halftones,
+/// and interior light-gray shaded boxes from paper whitening.
+pub(crate) fn analyze_paper_and_protection(
+    img: &RgbImage,
+    lumas: &[f32],
+    halftone_guard: &[bool],
+) -> PaperAnalysis {
+    let (w_u32, h_u32) = img.dimensions();
+    let (w, h) = (w_u32 as usize, h_u32 as usize);
+    let total = w * h;
+    if w < 8 || h < 8 || total == 0 {
+        return PaperAnalysis {
+            paper_surface: vec![1.0; total],
+            protect: vec![1.0; total],
+            noise_sigma: 0.015,
+            width: w,
+            height: h,
+        };
+    }
+
+    let mut in_r = Vec::with_capacity(total);
+    let mut in_g = Vec::with_capacity(total);
+    let mut in_b = Vec::with_capacity(total);
+    for px in img.pixels() {
+        in_r.push(f32::from(px[0]) / 255.0);
+        in_g.push(f32::from(px[1]) / 255.0);
+        in_b.push(f32::from(px[2]) / 255.0);
+    }
+    let mr = box_blur_f32(&in_r, w, h, 2);
+    let mg = box_blur_f32(&in_g, w, h, 2);
+    let mb = box_blur_f32(&in_b, w, h, 2);
+
+    let mut chroma_1x = vec![0.0f32; total];
+    let mut p_color_raw = vec![0.0f32; total];
+    for i in 0..total {
+        let max_c = mr[i].max(mg[i]).max(mb[i]);
+        let min_c = mr[i].min(mg[i]).min(mb[i]);
+        let ch_val = max_c - min_c;
+        let sat = ch_val / max_c.max(0.01);
+        chroma_1x[i] = ch_val;
+        p_color_raw[i] = smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
+    }
+    let p_color_dil = dilate_max_f32(&p_color_raw, w, h, 1);
+    let p_color_blur = box_blur_f32(&p_color_dil, w, h, 1);
+
+    let ht_core: Vec<f32> = halftone_guard
+        .iter()
+        .map(|&v| if v { 1.0 } else { 0.0 })
+        .collect();
+    let ht_halo = if ht_core.iter().any(|&v| v > 0.0) {
+        let exp = dilate_max_f32(&ht_core, w, h, 1);
+        box_blur_f32(&exp, w, h, 2)
+    } else {
+        vec![0.0; total]
+    };
+
+    let local_bg_1x = estimate_paper_bg_f32(lumas, w, h, 8);
+    let long_side = w.max(h);
+    let down = (long_side as f32 / 128.0).max(1.0);
+    let cw = ((w as f32 / down).round() as usize).clamp(8, w);
+    let ch = ((h as f32 / down).round() as usize).clamp(8, h);
+    let ctotal = cw * ch;
+
+    let mut luma_c = vec![0.0f32; ctotal];
+    let mut chroma_c = vec![0.0f32; ctotal];
+    let mut ink_frac_c = vec![0.0f32; ctotal];
+    let mut halftone_c = vec![false; ctotal];
+    for cy in 0..ch {
+        let y0 = cy * h / ch;
+        let y1 = ((cy + 1) * h / ch).max(y0 + 1).min(h);
+        for cx in 0..cw {
+            let x0 = cx * w / cw;
+            let x1 = ((cx + 1) * w / cw).max(x0 + 1).min(w);
+            let mut sum_l = 0.0f32;
+            let mut sum_c = 0.0f32;
+            let mut ink_cnt = 0usize;
+            let mut ht_any = false;
+            let mut n = 0usize;
+            for y in y0..y1 {
+                let row = y * w;
+                for x in x0..x1 {
+                    let i = row + x;
+                    sum_l += lumas[i];
+                    sum_c += chroma_1x[i];
+                    if local_bg_1x[i] - lumas[i] >= 0.24 {
+                        ink_cnt += 1;
+                    }
+                    if halftone_guard[i] {
+                        ht_any = true;
+                    }
+                    n += 1;
+                }
+            }
+            let ci = cy * cw + cx;
+            let inv = 1.0 / n as f32;
+            luma_c[ci] = sum_l * inv;
+            chroma_c[ci] = sum_c * inv;
+            ink_frac_c[ci] = ink_cnt as f32 * inv;
+            halftone_c[ci] = ht_any;
+        }
+    }
+
+    let luma_smooth_c = box_blur_f32(&luma_c, cw, ch, 1);
+    let plane_c = estimate_plane_coarse(&luma_smooth_c, &chroma_c, &halftone_c, cw, ch);
+    let det_c: Vec<f32> = luma_smooth_c
+        .iter()
+        .zip(plane_c.iter())
+        .map(|(&l, &p)| l - p)
+        .collect();
+    let r_loc = (cw.max(ch) / 16).clamp(2, 8);
+    let dilated_det = dilate_max_f32(&det_c, cw, ch, r_loc);
+    let eroded_det = erode_min_f32(&dilated_det, cw, ch, r_loc);
+    let closed_det = box_blur_f32(&eroded_det, cw, ch, 2);
+    let paper_surface_c: Vec<f32> = plane_c
+        .iter()
+        .zip(closed_det.iter())
+        .map(|(&p, &d)| (p + d).clamp(0.25, 1.0))
+        .collect();
+
+    let shaded_c = detect_shaded_boxes_coarse(
+        &luma_c,
+        &plane_c,
+        &chroma_c,
+        &ink_frac_c,
+        &halftone_c,
+        cw,
+        ch,
+    );
+
+    let mut paper_surface = vec![0.0f32; total];
+    let mut protect = vec![0.0f32; total];
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let i = row + x;
+            paper_surface[i] = sample_bilinear(&paper_surface_c, cw, ch, x, y, w, h);
+            let p_col = p_color_dil[i].max(p_color_blur[i]);
+            let p_ht = ht_core[i].max(ht_halo[i]);
+            let p_box = sample_bilinear(&shaded_c, cw, ch, x, y, w, h);
+            let combined = p_col.max(p_ht).max(p_box).clamp(0.0, 1.0);
+            protect[i] = if combined >= 0.99 { 1.0 } else { combined };
+        }
+    }
+
+    let noise_sigma = estimate_noise_sigma(lumas, &paper_surface, &protect);
+    PaperAnalysis {
+        paper_surface,
+        protect,
+        noise_sigma,
+        width: w,
+        height: h,
+    }
+}
+
+/// Normalizes unprotected blank paper margins and scanner shading to pure white
+/// (`RGB(255, 255, 255)`), preserving protected graphics verbatim.
+pub(crate) fn whiten_paper_background(
+    bg: &RgbImage,
+    analysis: &PaperAnalysis,
+    scale: ScaleMode,
+) -> RgbImage {
+    let (ow_u32, oh_u32) = bg.dimensions();
+    let (ow, oh) = (ow_u32 as usize, oh_u32 as usize);
+    let _ = scale;
+    let white_point = (1.0 - (3.0 * analysis.noise_sigma).max(0.08)).clamp(0.82, 0.93);
+    let low_edge = white_point - 0.12;
+    let mut out = RgbImage::new(ow_u32, oh_u32);
+
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let px = bg.get_pixel(ox as u32, oy as u32).0;
+            let prot = sample_bilinear(
+                &analysis.protect,
+                analysis.width,
+                analysis.height,
+                ox,
+                oy,
+                ow,
+                oh,
+            );
+            let allow = 1.0 - prot;
+            if allow <= 0.001 {
+                out.put_pixel(ox as u32, oy as u32, Rgb(px));
+                continue;
+            }
+            let p = sample_bilinear(
+                &analysis.paper_surface,
+                analysis.width,
+                analysis.height,
+                ox,
+                oy,
+                ow,
+                oh,
+            )
+            .max(0.25);
+            let l = rgb_luma(px);
+            let rel = (l / p).clamp(0.0, 1.2);
+            let w_white = smoothstep(rel, low_edge, white_point);
+            let eff_white = allow * w_white;
+            let eff_norm = allow * (1.0 - w_white);
+
+            let inv_p = 1.0 / p;
+            let mut rgb_out = [0u8; 3];
+            for (c, slot) in px.iter().zip(rgb_out.iter_mut()) {
+                let orig = f32::from(*c);
+                let norm = (orig * inv_p).clamp(0.0, 255.0);
+                let lifted = orig * (1.0 - eff_norm) + norm * eff_norm;
+                let final_v = lifted * (1.0 - eff_white) + 255.0 * eff_white;
+                *slot = final_v.round().clamp(0.0, 255.0) as u8;
+            }
+            out.put_pixel(ox as u32, oy as u32, Rgb(rgb_out));
+        }
+    }
+    out
+}
+
+/// Gently snaps near-white neutral pixels in unprotected regions to exact `RGB(255, 255, 255)`
+/// so restored text halos and `FullPage` margins print cleanly without faint toner dots.
+pub(crate) fn snap_near_white_paper(
+    img: &mut RgbImage,
+    analysis: &PaperAnalysis,
+    scale: ScaleMode,
+) {
+    let (ow_u32, oh_u32) = img.dimensions();
+    let (ow, oh) = (ow_u32 as usize, oh_u32 as usize);
+    let _ = scale;
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let prot = sample_bilinear(
+                &analysis.protect,
+                analysis.width,
+                analysis.height,
+                ox,
+                oy,
+                ow,
+                oh,
+            );
+            let allow = 1.0 - prot;
+            if allow <= 0.001 {
+                continue;
+            }
+            let px = img.get_pixel(ox as u32, oy as u32).0;
+            let max_c = px[0].max(px[1]).max(px[2]);
+            let min_c = px[0].min(px[1]).min(px[2]);
+            if f32::from(max_c - min_c) / 255.0 > 0.06 {
+                continue;
+            }
+            let l = rgb_luma(px);
+            if l < 0.86 {
+                continue;
+            }
+            let t = smoothstep(l, 0.86, 0.93) * allow;
+            let r = (f32::from(px[0]) * (1.0 - t) + 255.0 * t)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let g = (f32::from(px[1]) * (1.0 - t) + 255.0 * t)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let b = (f32::from(px[2]) * (1.0 - t) + 255.0 * t)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            img.put_pixel(ox as u32, oy as u32, Rgb([r, g, b]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mask::estimate_halftone_guard;
+
+    fn run_whiten(img: &RgbImage) -> (RgbImage, PaperAnalysis) {
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+        let (_, guard) = estimate_halftone_guard(&lumas, w, h);
+        let analysis = analyze_paper_and_protection(img, &lumas, &guard);
+        let out = whiten_paper_background(img, &analysis, ScaleMode::X1);
+        (out, analysis)
+    }
+
+    #[test]
+    fn shaded_noisy_ramp_whitened_to_pure_white() {
+        let (w, h) = (240u32, 160u32);
+        let mut img = RgbImage::new(w, h);
+        let mut seed = 42u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let n = ((seed >> 24) as i32 - 128) / 28; // about +-4 luma noise
+                let base = 170.0 + 70.0 * (x as f32 / (w - 1) as f32);
+                let v = (base + n as f32).clamp(0.0, 255.0) as u8;
+                img.put_pixel(x, y, Rgb([v, v, v]));
+            }
+        }
+        let (out, _) = run_whiten(&img);
+        for (x, y) in [(4, 80), (60, 80), (120, 80), (230, 80)] {
+            let p = out.get_pixel(x, y).0;
+            assert!(
+                p[0] >= 252 && p[1] >= 252 && p[2] >= 252,
+                "expected near/pure white at ({x},{y}), got {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn saturated_photo_and_yellow_box_preserved_verbatim() {
+        let mut img = RgbImage::from_pixel(240, 160, Rgb([238, 236, 230]));
+        for y in 50..120 {
+            for x in 30..100 {
+                img.put_pixel(x, y, Rgb([240, 230, 40]));
+            }
+            for x in 130..210 {
+                img.put_pixel(x, y, Rgb([195, 75, 45]));
+            }
+        }
+        let (out, _) = run_whiten(&img);
+        assert_eq!(out.get_pixel(10, 10).0, [255, 255, 255]);
+        assert_eq!(out.get_pixel(65, 85).0, [240, 230, 40]);
+        assert_eq!(out.get_pixel(170, 85).0, [195, 75, 45]);
+    }
+
+    #[test]
+    fn dense_monochrome_halftone_map_stays_protected() {
+        let mut img = RgbImage::from_pixel(220, 160, Rgb([240, 240, 236]));
+        for y in 40..120u32 {
+            for x in 60..160u32 {
+                let v = if (x * 7 + y * 13) % 3 == 0 { 125 } else { 60 };
+                img.put_pixel(x, y, Rgb([v, v, v]));
+            }
+        }
+        let (out, _) = run_whiten(&img);
+        assert_eq!(out.get_pixel(10, 10).0, [255, 255, 255]);
+        assert_eq!(out.get_pixel(110, 80).0, img.get_pixel(110, 80).0);
+    }
+
+    #[test]
+    fn interior_light_gray_shaded_box_is_protected() {
+        let mut img = RgbImage::from_pixel(240, 180, Rgb([250, 250, 248]));
+        for y in 60..145 {
+            for x in 30..120 {
+                img.put_pixel(x, y, Rgb([232, 232, 232]));
+            }
+        }
+        let (out, _) = run_whiten(&img);
+        assert_eq!(out.get_pixel(10, 10).0, [255, 255, 255]);
+        let box_px = out.get_pixel(75, 100).0;
+        assert!(
+            box_px[0] <= 238,
+            "light gray shaded box must not be bleached to white, got {box_px:?}"
+        );
+    }
+
+    #[test]
+    fn tiny_images_do_not_panic() {
+        for (w, h) in [(1, 1), (4, 3)] {
+            let tiny = RgbImage::from_pixel(w, h, Rgb([220, 220, 220]));
+            let (out, _) = run_whiten(&tiny);
+            assert_eq!(out.dimensions(), (w, h));
+        }
+    }
+}
