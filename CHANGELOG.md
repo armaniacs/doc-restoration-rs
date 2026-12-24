@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+### Added
+- Protection-aware, print-ready paper background whitening (`BackgroundPolicy::WhitenPaper` default / `KeepOriginal`) via `RestoreRequest::background`, `RestoreRequest::new`, and `RestoreRequest::with_background` (`crates/doc-restoration/src/paper.rs`): 2D illumination-plane detrending with outlier rejection and morphological closing normalizes margins and scanner shading to pure white `RGB(255, 255, 255)` while protecting saturated graphics, yellow boxes, dense monochrome halftones, and interior light-gray shaded fills. Both `text-first` and `full-page` apply `snap_near_white_paper` on unprotected near-white neutral pixels; `Original` and safe fallbacks preserve the raw image.
+- CLI `--no-whiten-bg` flag for `restore` and `compare` (`crates/doc-restoration-cli`), plus GUI print-white background checkbox (`紙地白化（印刷）`) wired to `PreviewCacheKey` and covered by automated WKWebView smoke testing (`whitenBg=ok`).
+- Dev-profile optimization `[profile.dev.package.doc-restoration] opt-level = 2` in workspace `Cargo.toml` (reducing dev WKWebView smoke runtime from 90s timeout to ~15.5s and speeding up unit/E2E tests 5-8x).
+- CI path filtering (`.github/workflows/ci.yml`) skipping macOS/Windows GUI builds on docs/site/research-only PRs (#25).
+- Research harnesses for PBI-31 (region-limited and 90-degree vertical rotation 3-path comparison; `full_page` won all metrics/speed, rotation rejected) and PBI-32 (rights-clean real-capture protocol/audit/alignment harness; physical print/scan marked N/A) (#26).
+- Multi-scale 2x candidate training config (`small_text_augment`), unit test, and PubLayNet/synthetic `val` head-to-head evaluation report (`v0.2.0-rc`, weights kept outside Git) (#27).
+
+### Changed
+- Regenerated GitHub Pages demo WebP assets (`site/assets/demo/`) with print-white background whitening (`3044.5 KiB -> 2515.8 KiB`, `-528.7 KiB`).
+
+### Breaking Changes
+- `RestoreRequest` adds `pub background: BackgroundPolicy`. Callers constructing `RestoreRequest` literals should switch to `RestoreRequest::new(...)` (optionally chained with `.with_background(...)`) or specify `background` explicitly.
+
+### Notes
+- Fully compatible with existing official `v0.1.0` ONNX models (`crates/doc-restoration/manifest.json` unchanged at `release_tag: "v0.1.0"`, `min_crate_version: "0.1.0"`). This is a crate-only release.
+
 ## [0.1.1] - 2026-12-24
 
 ### Added
