@@ -1,6 +1,6 @@
 //! Standalone adapter example illustrating how an external Rust application
 //! (such as `pdfukei`) integrates `doc-restoration` with:
-//! - Exact-version dependency (`doc-restoration = "=0.1.0"`)
+//! - Exact-version dependency (`doc-restoration = "=0.1.1"`)
 //! - Separated offline local model store verified by `ModelManifest::official()`
 //! - Shared `Arc<Restorer>`, `warmup`, and `restore_batch`
 //! - Zero dependency on `pdfukei` or implicit network downloads

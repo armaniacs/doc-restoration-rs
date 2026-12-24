@@ -2,7 +2,7 @@
 
 スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
-> 現在のステータス: **`v0.1.0` 公開済み（crates.io `doc-restoration = "=0.1.0"`・GitHub Release `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。今後のリリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
+> 現在のステータス: **`v0.1.1` 公開準備（crates.io `doc-restoration = "=0.1.1"`・公式モデルは GitHub Release `v0.1.0` 継続利用）**。純 Rust ライブラリ `doc-restoration`、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。リリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
 
 ## 目的と方針
 
@@ -46,7 +46,7 @@
 
 ```toml
 [dependencies]
-doc-restoration = "=0.1.0"
+doc-restoration = "=0.1.1"
 ```
 
 ```rust
