@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 MAX_ASSETS_BYTES = 4 * 1024 * 1024
-LOCAL_HOME_RE = re.compile(r"(/Users/|/home/[A-Za-z0-9._-]+/)")
+LOCAL_HOME_RE = re.compile("(/" + "Users/|/" + "home/[A-Za-z0-9._-]+/)")
 
 
 class LinkExtractor(HTMLParser):
