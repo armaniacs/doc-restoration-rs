@@ -10,6 +10,29 @@ permissions:
   contents: read
 
 jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust_gui: ${{ steps.filter.outputs.rust_gui }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: Detect Rust/GUI changes
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "rust_gui=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${{ github.event.pull_request.base.sha }}..${{ github.sha }}")"
+          printf 'Changed files:\n%s\n' "$changed"
+          if printf '%s\n' "$changed" | grep -qE '^(Cargo\.(toml|lock)|crates/|gui/|scripts/(build-macos-app\.sh|e2e-gui\.sh|generate-icon\.py)|\.github/workflows/ci\.yml)'; then
+            echo "rust_gui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust_gui=false" >> "$GITHUB_OUTPUT"
+          fi
+
   check-core-linux:
     runs-on: ubuntu-latest
     steps:
@@ -58,6 +81,8 @@ jobs:
         run: make ci
 
   check-workspace-macos:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.rust_gui == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,6 +101,8 @@ jobs:
           bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh scripts/release.sh
 
   check-workspace-windows:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.rust_gui == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
