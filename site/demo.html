@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f1e9">
+  <title>doc-restoration | ブラウザ比較デモ・GUI 案内</title>
+  <meta name="description" content="GUI をインストールせずにブラウザ上で原本・古典・1x/2x ONNX モデルを比較できるデモと、ローカル PDF/JPEG/PNG 用のデスクトップ GUI / CLI 案内。">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap-wide">
+      <a class="brand" href="index.html">doc-restoration</a>
+      <nav aria-label="主要">
+        <a href="index.html">概要</a>
+        <a href="demo.html" aria-current="page">比較デモ・GUI</a>
+        <a href="eval.html">評価・ベンチ</a>
+        <a href="https://crates.io/crates/doc-restoration">crates.io</a>
+        <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="hero" style="padding-bottom: 1.5rem;">
+      <h1>比較デモと GUI / CLI 案内</h1>
+      <p class="lead">GUI ツールを起動するのが面倒な方でも、下の比較画面で「原本 vs 古典 vs 1x/2x ONNX（文字優先 / 全頁一様）」の違いをブラウザ上でそのまま見比べられます。</p>
+      <p class="note">掲載画像はすべて SIL OFL-1.1 フォント（BIZ UDPGothic Regular / BIZ UDPMincho Regular）から生成した権利クリーンな合成ページです。実スキャン・過去問は一切含みません。</p>
+    </div>
+
+    <section id="browser-demo" style="padding-top: 1.5rem;">
+      <h2>1. ブラウザで今すぐ見比べる</h2>
+      <div id="demo-error" class="demo-error" hidden></div>
+
+      <div id="demo-shell" class="demo-shell">
+        <div id="demo-tabs" class="demo-tabs" role="tablist" aria-label="合成シーン選択"></div>
+        <p id="demo-summary" class="demo-summary"></p>
+
+        <div class="demo-controls">
+          <label class="demo-field">
+            <span>比較 A</span>
+            <select id="demo-select-a"></select>
+          </label>
+          <button id="demo-swap" class="demo-btn" type="button" title="比較 A と B を入れ替え">A / B 入替</button>
+          <label class="demo-field">
+            <span>比較 B</span>
+            <select id="demo-select-b"></select>
+          </label>
+          <div class="demo-zoom-bar" aria-label="表示倍率">
+            <button type="button" class="demo-btn is-active" data-zoom="1">全体</button>
+            <button type="button" class="demo-btn" data-zoom="2">200%</button>
+            <button type="button" class="demo-btn" data-zoom="4">400%</button>
+          </div>
+        </div>
+
+        <div id="demo-stage" class="demo-stage" style="aspect-ratio: 640 / 960; --split: 50%;">
+          <img id="demo-img-a" class="demo-layer demo-layer-a" alt="比較 A 画像">
+          <img id="demo-img-b" class="demo-layer demo-layer-b" alt="比較 B 画像">
+          <span id="demo-badge-a" class="demo-badge demo-badge-a">A</span>
+          <span id="demo-badge-b" class="demo-badge demo-badge-b">B</span>
+          <div id="demo-divider" class="demo-divider" role="slider" tabindex="0" aria-label="比較分割位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+            <div class="demo-handle">&lt;|&gt;</div>
+          </div>
+        </div>
+
+        <div id="demo-presets" class="demo-presets"></div>
+        <p class="note">操作: 分割線をドラッグ（またはフォーカスして左右矢印キー）。200% / 400% 表示では画像内をドラッグして移動でき、画素輪郭が見えるよう補間なしの nearest 表示（<code>pixelated</code>）に切り替わります。</p>
+      </div>
+    </section>
+
+    <section id="gui-guide">
+      <h2>2. 手元の PDF / JPEG / PNG で確認する（デスクトップ GUI）</h2>
+      <p>ご自身のスキャン PDF や画像を確認したい場合は、同梱の Tauri v2 デスクトップ GUI（<code>doc-restoration-gui</code>）を使えます。すべてローカル端末内で処理され、外部へ送信しません。</p>
+
+      <figure class="gui-showcase">
+        <img src="assets/gui-screenshot.webp" alt="doc-restoration-gui で権利クリーンな合成ページを分割比較している画面">
+        <figcaption><code>doc-restoration-gui</code> 画面例（権利クリーン合成ページ <code>val-0008</code> の原本 vs 1x 全頁一様 ONNX 比較）。</figcaption>
+      </figure>
+
+      <div class="grid">
+        <div class="card"><h3>比較モードが豊富</h3><p>スライダー分割・並列表示に加え、文字優先マスクオーバーレイと差分強調（<code>差分強調</code>）を切り替えて確認できます。</p></div>
+        <div class="card"><h3>複数ファイル・ページ操作</h3><p>ドラッグ&amp;ドロップで複数の PDF / JPEG / PNG をタブ管理し、ページ送り・100%/200%/400% 物理座標同期ズームに対応します。</p></div>
+        <div class="card"><h3>そのまま書き出し</h3><p>確認した比較 B の設定で、現在のページまたは全頁を書き出せます。2x 超解像 PDF も元の物理寸法（pt）を維持します。</p></div>
+      </div>
+
+      <h3>ソースビルド・起動手順</h3>
+      <pre><code>git clone https://github.com/armaniacs/doc-restoration-rs.git
+cd doc-restoration-rs
+
+# デスクトップ GUI を起動（Tauri v2・ゼロビルド gui/dist/）
+cargo run -p doc-restoration-gui
+
+# macOS .app バンドルを生成（dist/doc-restoration.app）
+./scripts/build-macos-app.sh</code></pre>
+      <p class="note">公式 ONNX モデル（<code>MIT OR Apache-2.0</code>）は <a href="https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.1.0">GitHub Release v0.1.0</a> から取得できます。未署名ビルドの初回起動手順（Gatekeeper / SmartScreen）は <a href="https://github.com/armaniacs/doc-restoration-rs#os-%E5%AF%BE%E5%BF%9C%E3%81%A8%E6%9C%AA%E7%BD%B2%E5%90%8D%E3%83%90%E3%82%A4%E3%83%8A%E3%83%AA%E3%81%AE%E5%88%9D%E5%9B%9E%E8%B5%B7%E5%8B%95%E6%89%8B%E9%A0%86">README</a> を参照してください。</p>
+    </section>
+
+    <section id="cli-guide">
+      <h2>3. コマンドライン（CLI）で比較・復元する</h2>
+      <p>WebView 非依存の純 Rust CLI（<code>doc-restoration-cli</code>）で、バッチ変換や並列比較ストリップ書き出しができます。</p>
+      <pre><code># 原本 vs 古典（並列比較ストリップを出力）
+cargo run -p doc-restoration-cli -- compare input.pdf -o compare-out \
+  --methods original,classical --scale 2x --region text-first
+
+# 公式 2x ONNX モデル（SHA-256 検証付き）で PDF を復元
+cargo run -p doc-restoration-cli -- restore input.pdf -o out-2x.pdf \
+  --method onnx --scale 2x --region text-first --tile-size 128 \
+  --model doc-restoration-2x-textfirst-t128-v0.1.0.onnx \
+  --model-sha256 65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3</code></pre>
+      <div class="cta-row">
+        <a class="btn" href="eval.html">評価・ベンチマーク記事を読む</a>
+        <a class="btn-secondary" href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/pdfukei-integration.md">Rust ライブラリ連携ガイド</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>doc-restoration-rs · MIT OR Apache-2.0 · <a href="https://crates.io/crates/doc-restoration">crates.io</a> · <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a></p>
+    </div>
+  </footer>
+
+  <script src="demo.js"></script>
+</body>
+</html>
