@@ -7,6 +7,7 @@ Requires the training extras (torch). Run: python -m docres.train --config C --d
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import math
 import subprocess
@@ -14,7 +15,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 import torch
 import torch.nn.functional as F
 
@@ -367,9 +368,130 @@ def photometric_augment(deg: np.ndarray, cfg: dict, rng: np.random.Generator) ->
     return np.clip(deg + noise, 0.0, 1.0).astype(np.float32)
 
 
+_FONT_CACHE: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+_SMALL_TEXT_SNIPPETS = (
+    "Table 1. Summary of experimental results (n=20).",
+    "Figure 2: Distribution across domains (p < 0.05).",
+    "x(t) = a0 + 0.78 * y(t), RMSE = 1.46, SSIM = 0.81.",
+    "Methods: baseline, classical-2x, and neural SR.",
+    "結果の比較: 2026 年 12 月、誤差 0.0152。",
+    "問2 (1) 次の表と図Aを読み、値を求めよ。",
+    "1.23  4.56  7.89  10.2%  (a)  (b)  (c)",
+    "Abstract: We evaluate zero-shot restoration quality.",
+)
+
+
+def _resolve_font_paths(fonts_dir: Path | None) -> list[Path]:
+    if fonts_dir is None or not fonts_dir.is_dir():
+        return []
+    candidates = [
+        fonts_dir / "biz-udpgothic-regular" / "font.ttf",
+        fonts_dir / "biz-udpmincho-regular" / "font.ttf",
+    ]
+    return [p for p in candidates if p.is_file()]
+
+
+def _load_cached_font(path: Path, size: int) -> ImageFont.FreeTypeFont:
+    key = (str(path), int(size))
+    font = _FONT_CACHE.get(key)
+    if font is None:
+        font = ImageFont.truetype(str(path), int(size))
+        _FONT_CACHE[key] = font
+    return font
+
+
+def synthesize_small_text_patch(
+    hr_h: int,
+    hr_w: int,
+    scale: int,
+    font_paths: list[Path],
+    cfg_st: dict,
+    rng: np.random.Generator,
+):
+    """Synthesize a clean/degraded small academic text & thin-rule patch using OFL-1.1 fonts."""
+    if scale not in (1, 2) or hr_h % scale or hr_w % scale:
+        raise TrainConfigError(f"invalid small_text_patch size {hr_h}x{hr_w} for scale={scale}")
+    paper_val = int(rng.integers(248, 256))
+    ink_val = int(rng.integers(14, 48))
+    im = Image.new("RGB", (hr_w, hr_h), (paper_val, paper_val, paper_val))
+    draw = ImageDraw.Draw(im)
+    min_sz = int(cfg_st.get("min_font_px", 9))
+    max_sz = int(cfg_st.get("max_font_px", 16))
+    font_sz = int(rng.integers(min_sz, max(min_sz, max_sz) + 1))
+    font_path = font_paths[int(rng.integers(len(font_paths)))]
+    font = _load_cached_font(font_path, font_sz)
+
+    # Optional thin table rules / separator lines to preserve academic rule crispness.
+    if rng.random() < 0.45:
+        ry = int(rng.integers(4, max(5, hr_h - 4)))
+        draw.line((0, ry, hr_w, ry), fill=(ink_val + 10, ink_val + 10, ink_val + 10), width=1)
+        if rng.random() < 0.5:
+            rx = int(rng.integers(4, max(5, hr_w - 4)))
+            draw.line((rx, 0, rx, hr_h), fill=(ink_val + 10, ink_val + 10, ink_val + 10), width=1)
+
+    line_step = max(font_sz + 3, 12)
+    y = int(rng.integers(-2, 4))
+    while y < hr_h - 2:
+        snippet = _SMALL_TEXT_SNIPPETS[int(rng.integers(len(_SMALL_TEXT_SNIPPETS)))]
+        start_x = int(rng.integers(-min(24, len(snippet) * 2), 6))
+        draw.text((start_x, y), snippet, fill=(ink_val, ink_val, ink_val), font=font)
+        y += line_step
+
+    clean_arr = np.asarray(im, dtype=np.float32) / 255.0
+    clean_gray = 0.299 * clean_arr[..., 0] + 0.587 * clean_arr[..., 1] + 0.114 * clean_arr[..., 2]
+    ink_bool = clean_gray < 0.85
+    holes = compute_enclosed_holes(ink_bool).astype(np.float32)
+    ink = ink_bool.astype(np.float32)
+    prot = np.zeros((hr_h, hr_w), dtype=np.float32)
+
+    sigma = float(rng.uniform(0.4, 0.8))
+    deg_im = im.filter(ImageFilter.GaussianBlur(sigma))
+    deg_arr = np.asarray(deg_im, dtype=np.float32) / 255.0
+    fade = float(rng.uniform(0.15, 0.28))
+    paper_floor = float(rng.uniform(205.0, 224.0)) / 255.0
+    deg_arr = np.clip(deg_arr * (1.0 - fade) + paper_floor * fade, 0.0, 1.0)
+    if rng.random() < 0.7:
+        buf = io.BytesIO()
+        q = int(rng.integers(72, 89))
+        Image.fromarray(np.clip(np.rint(deg_arr * 255.0), 0, 255).astype(np.uint8)).save(
+            buf, format="JPEG", quality=q
+        )
+        buf.seek(0)
+        with Image.open(buf) as jim:
+            deg_arr = np.asarray(jim.convert("RGB"), dtype=np.float32) / 255.0
+    if scale == 2:
+        deg_arr = deg_arr.reshape(hr_h // 2, 2, hr_w // 2, 2, 3).mean(axis=(1, 3)).astype(np.float32)
+
+    return (
+        deg_arr.transpose(2, 0, 1).astype(np.float32),
+        clean_arr.transpose(2, 0, 1).astype(np.float32),
+        ink,
+        prot,
+        holes,
+    )
+
+
+def apply_small_text_augment(
+    deg: np.ndarray,
+    clean: np.ndarray,
+    ink: np.ndarray,
+    prot: np.ndarray,
+    holes: np.ndarray,
+    cfg: dict,
+    rng: np.random.Generator,
+    scale: int,
+    font_paths: list[Path] | None,
+):
+    st = cfg.get("small_text_augment")
+    if not st or not font_paths or rng.random() >= float(st.get("prob", 0.0)):
+        return deg, clean, ink, prot, holes
+    hr_h, hr_w = clean.shape[-2], clean.shape[-1]
+    return synthesize_small_text_patch(hr_h, hr_w, scale, font_paths, st, rng)
+
+
 def make_batch(pairs: list[Pair], centres: dict[str, np.ndarray], cfg: dict, rng: np.random.Generator,
                device: torch.device, include_protection: bool = False,
-               include_holes: bool = False):
+               include_holes: bool = False, font_paths: list[Path] | None = None):
     size = cfg["patch"]
     scale = int(cfg["model"].get("scale", 1))
     hr_size = size * scale
@@ -395,6 +517,8 @@ def make_batch(pairs: list[Pair], centres: dict[str, np.ndarray], cfg: dict, rng
             h_crop = np.zeros((hr_size, hr_size), dtype=np.float32)
         deg, clean, ink_f, prot_f, h_crop = apply_halftone_augment(
             deg, clean, ink_f, prot_f, h_crop, cfg, rng, scale)
+        deg, clean, ink_f, prot_f, h_crop = apply_small_text_augment(
+            deg, clean, ink_f, prot_f, h_crop, cfg, rng, scale, font_paths)
         xs.append(photometric_augment(deg, cfg, rng))
         ys.append(clean)
         inks.append(ink_f)
@@ -453,11 +577,18 @@ def _git_commit() -> str:
         return "unknown"
 
 
-def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
+def train(config_path: Path, dataset: Path, out_dir: Path, fonts_dir: Path | None = None) -> dict:
     cfg = load_config(config_path)
     if out_dir.exists() and any(out_dir.iterdir()):
         raise TrainConfigError(f"output directory must be empty: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    resolved_fonts_dir = fonts_dir if fonts_dir is not None else (dataset.parent / "fonts")
+    font_paths = _resolve_font_paths(resolved_fonts_dir)
+    if cfg.get("small_text_augment") and not font_paths:
+        raise TrainConfigError(
+            f"small_text_augment configured but no OFL fonts found under {resolved_fonts_dir}; pass --fonts-dir"
+        )
 
     torch.manual_seed(cfg["seed"])
     rng = np.random.default_rng(cfg["seed"])
@@ -490,6 +621,8 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
         "license": "MIT OR Apache-2.0",
         "pretrained_weights": "none (random initialisation)",
         "splits_read": ["train", "val"],
+        "small_text_augment_enabled": bool(cfg.get("small_text_augment") and font_paths),
+        "small_text_fonts_count": len(font_paths),
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -502,7 +635,8 @@ def train(config_path: Path, dataset: Path, out_dir: Path) -> dict:
     last_val = {}
     for step in range(1, cfg["steps"] + 1):
         x, y, ink, prot, holes = make_batch(train_pairs, centres, cfg, rng, device,
-                                            include_protection=True, include_holes=True)
+                                            include_protection=True, include_holes=True,
+                                            font_paths=font_paths)
         pred, mask_logits = model.forward_with_aux(x)
         loss, parts = loss_fn(pred, y, ink, cfg, protection=prot, mask_logits=mask_logits, holes=holes)
         if not torch.isfinite(loss):
@@ -535,9 +669,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", type=Path, required=True)
     p.add_argument("--dataset", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--fonts-dir", type=Path, default=None, help="optional OFL fonts dir for small_text_augment")
     args = p.parse_args(argv)
     try:
-        result = train(args.config, args.dataset, args.out)
+        result = train(args.config, args.dataset, args.out, fonts_dir=args.fonts_dir)
     except (TrainConfigError, OSError, RuntimeError, ValueError) as exc:
         print(f"error: {exc}")
         return 2
