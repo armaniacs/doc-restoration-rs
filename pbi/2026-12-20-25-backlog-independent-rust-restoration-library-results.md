@@ -56,9 +56,15 @@ PBI-37（PBI-37c）がオーナー実スキャン目視 `go` で完了したこ�
 
 ## PBI-26（`pdfukei` 0.10.0 以降）着手可否
 
-- **条件付き READY（オーナーによる GitHub Release アップロード + crates.io publish 待ち）**
-- リポジトリ URL: `https://github.com/armaniacs/doc-restoration-rs`
-- 公開クレート名・exact pin: `doc-restoration = "=0.1.0"`
+- **READY（`doc-restoration = "=0.1.0"` crates.io 公開・GitHub Release `v0.1.0` 作成済み）**
+- リポジトリ URL: `https://github.com/armaniacs/doc-restoration-rs`（リポジトリが `PRIVATE` の場合は、匿名 `curl` での Release アセット取得には `PUBLIC` 化が必要）
+- 公開クレート名・exact pin: `doc-restoration = "=0.1.0"`（`pubtime`: `2026-12-23T22:45:20Z`）
 - 参照ドキュメント: [`docs/pdfukei-integration.md`](../docs/pdfukei-integration.md)
 - 公開手順: [`docs/release-checklist.md`](../docs/release-checklist.md)
 - 注記: 別リポジトリ `pdfukei` 側の `RUSTC_WRAPPER="" make ci` 実行は本リポジトリ作業スコープ外のため未実施（`pdfukei` は変更していない）。
+
+## `v0.1.0` 公開確認と `make release` 一発化（2026-12-24 追記）
+
+- **crates.io 公開確認**: `index.crates.io` および `cargo search doc-restoration --limit 3` で `doc-restoration = "0.1.0"`（`yanked: false`, `rust_version: "1.80"`, `pubtime: 2026-12-23T22:45:20Z`）を確認。
+- **GitHub Release 確認**: `gh release view v0.1.0` で 4 アセット（`doc-restoration-1x-auxmask-v0.1.0.onnx` `725538` B、`doc-restoration-2x-textfirst-t128-v0.1.0.onnx` `567351` B、`doc-restoration-2x-textfirst-t256-v0.1.0.onnx` `567379` B、`SHA256SUMS.txt` `329` B）の登録を確認。
+- **一発リリース自動化**: `scripts/release.sh`（bash 3.2 互換・`python3` 標準ライブラリのみ・冪等）と `Makefile` ターゲット（`make release-check` / `make release` / `make package-check`）を追加し、今後のリリースを手作業不要化。

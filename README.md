@@ -2,7 +2,7 @@
 
 スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
-> 現在のステータス: **v0.1.0 公開準備完了（PBI-34～37 完了、PBI-25 公開準備完了・オーナー publish 承認待ち）**。純 Rust ライブラリ `doc-restoration`、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。初回 crates.io publish と GitHub Release モデル公開は [docs/release-checklist.md](docs/release-checklist.md) の手動手順でオーナーが実施します。
+> 現在のステータス: **`v0.1.0` 公開済み（crates.io `doc-restoration = "=0.1.0"`・GitHub Release `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。今後のリリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
 
 ## 目的と方針
 
@@ -126,6 +126,10 @@ cargo run -p doc-restoration-cli -- compare path/to/input.pdf -o compare-out --m
 # デスクトップ GUI（Tauri v2・ゼロビルド gui/dist/）
 cargo run -p doc-restoration-gui
 ./scripts/build-macos-app.sh   # macOS .app バンドル（dist/doc-restoration.app）
+
+# リリース（事前検査・パッケージ監査・タグ・GitHub Release・crates.io publish）
+make release-check ASSETS_DIR=/path/to/release-assets
+make release ASSETS_DIR=/path/to/release-assets   # クレートのみ更新時は ASSETS_DIR 不要
 ```
 
 ### OS 対応と未署名バイナリの初回起動手順

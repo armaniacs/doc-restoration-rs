@@ -43,6 +43,13 @@ jobs:
           grep -qx 'NOTICE' /tmp/pkg-list.txt
           grep -qx 'manifest.json' /tmp/pkg-list.txt
           cargo package -p doc-restoration --locked
+      - name: Check release script syntax and help
+        run: |
+          bash -n scripts/release.sh
+          ./scripts/release.sh --help
+      - name: Check for accidental local home paths
+        run: |
+          ! git grep -nE '(/Users/|/home/[A-Za-z0-9._-]+/)' -- ':!.github/workflows/ci.yml' ':!scripts/release.sh'
       - name: Python research tests and CP932 docs check
         run: make ci
 
@@ -62,7 +69,7 @@ jobs:
       - name: Check zero-build frontend and shell scripts
         run: |
           node --check gui/dist/app.js
-          bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+          bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh scripts/release.sh
 
   check-workspace-windows:
     runs-on: windows-latest

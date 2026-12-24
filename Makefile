@@ -2,9 +2,9 @@ PYTHON_VERSION ?= 3.12
 RESEARCH_DIR := $(CURDIR)/research/doc-restoration
 UV_RUN := uv run --no-project --python $(PYTHON_VERSION) --with pillow --with numpy
 
-.PHONY: ci test test-full test-train docs-charset icon build-rust app run-gui check-rust test-rust e2e-gui
+.PHONY: ci test test-full test-train docs-charset icon build-rust app run-gui check-rust test-rust e2e-gui package-check release-check release
 
-# No Cargo workspace exists yet, so ci covers the research tools and the docs.
+# Python research tests and CP932 docs charset check.
 # Tests that need the font file or the training extras are skipped; they never trigger a download.
 ci: test docs-charset
 
@@ -24,7 +24,7 @@ check-rust:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	node --check gui/dist/app.js
-	bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh
+	bash -n scripts/build-macos-app.sh scripts/e2e-gui.sh scripts/release.sh
 
 test-rust:
 	cargo test --workspace
@@ -32,6 +32,29 @@ test-rust:
 
 e2e-gui:
 	./scripts/e2e-gui.sh
+
+package-check:
+	@tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
+	RUSTC_WRAPPER="" cargo package -p doc-restoration --list --locked > "$$tmp"; \
+	cat "$$tmp"; \
+	! grep -E '\.(onnx|pt|pth|safetensors)$$|eval-local/|private/|research/' "$$tmp"; \
+	grep -qx 'LICENSE-MIT' "$$tmp"; \
+	grep -qx 'LICENSE-APACHE' "$$tmp"; \
+	grep -qx 'NOTICE' "$$tmp"; \
+	grep -qx 'manifest.json' "$$tmp"; \
+	RUSTC_WRAPPER="" cargo package -p doc-restoration --locked
+
+release-check:
+	ASSETS_DIR="$(ASSETS_DIR)" RELEASE_NOTES="$(RELEASE_NOTES)" \
+	SKIP_GH="$(SKIP_GH)" SKIP_CRATES="$(SKIP_CRATES)" \
+	ALLOW_BRANCH="$(ALLOW_BRANCH)" ALLOW_DIRTY="$(ALLOW_DIRTY)" \
+	./scripts/release.sh --dry-run
+
+release:
+	ASSETS_DIR="$(ASSETS_DIR)" RELEASE_NOTES="$(RELEASE_NOTES)" \
+	SKIP_GH="$(SKIP_GH)" SKIP_CRATES="$(SKIP_CRATES)" \
+	ALLOW_BRANCH="$(ALLOW_BRANCH)" \
+	./scripts/release.sh
 
 test:
 	$(UV_RUN) python -W error -I -m unittest discover -s $(RESEARCH_DIR)/tests -t $(RESEARCH_DIR)

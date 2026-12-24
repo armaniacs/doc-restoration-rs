@@ -51,10 +51,10 @@ Scenario: クレートのパッケージ・公開物・ライセンス・純 Rus
   - 既定 feature は純 Rust `tract`（`tract-onnx = "=0.23.11"` + `rayon`）とし、ネイティブランタイム（`ort` 等）は一切含めない
   - 学習済み重み・ONNX はクレート tarball・Git 管理に同梱せず、権利クリアなライセンス（`MIT OR Apache-2.0`）・固定 URL・SHA-256・オフライン利用手順を `crates/doc-restoration/manifest.json` に記録した
   - モデル資産の出所（合成 OFL-1.1 データセットのみ学習）、ライセンス、SHA-256、互換クレートバージョンをマニフェストに記録した
-- [ ] **公開・統合ドキュメント**:
+- [x] **公開・統合ドキュメント**:
   - [x] `README.md` に特徴、Cargo features、使い方、API 例、モデル取得/ローカルディレクトリ、ライセンス、ベンチマーク、制限を記載した
   - [x] `docs/pdfukei-integration.md` と `examples/pdfukei_adapter.rs` に、`pdfukei` が exact pin 依存（`doc-restoration = "=0.1.0"`）・モデルストア分離・薄いアダプタで利用する手順を示した
-  - `cargo package --list --locked` と `cargo publish --dry-run --locked` は PR 検証で実施。**初回 crates.io publish・Git タグ・GitHub Release アセットアップロードはオーナー確認待ち**（[`docs/release-checklist.md`](../docs/release-checklist.md)）
+  - `cargo package --list --locked` / `cargo publish --dry-run --locked` 通過後、オーナーによる初回 crates.io publish（`doc-restoration 0.1.0`）・Git タグ `v0.1.0`・GitHub Release `v0.1.0`（モデル 3 本 + `SHA256SUMS.txt`）を完了し、今後の公開は `make release` / `make release-check`（`scripts/release.sh`）で一発化した（[`docs/release-checklist.md`](../docs/release-checklist.md)）
 - [ ] **テスト・CI・結果記録**:
   - [x] 独立リポジトリの CI に fmt / clippy `-D warnings` / 全テスト / doctest / `--no-default-features` / `--examples` / `cargo package --list --locked` 監査 / `cargo package --locked` を整備した
   - [x] 研究ラウンド台帳と結果メモ（[PBI-25 結果メモ](2026-12-20-25-backlog-independent-rust-restoration-library-results.md)）を更新し、PBI-26 の着手可否を明記した
@@ -134,4 +134,4 @@ find research/doc-restoration -maxdepth 3 -type f 2>/dev/null | sort
 - [x] 既定 feature は純 Rust `tract` で、モデル重み・ONNX は tarball 外・固定 URL/SHA-256/権利クリアなライセンス・オフライン手順として管理されている
 - [x] 独立リポジトリの fmt/clippy/全テスト/doctest/パッケージ検証/ベンチ手順が緑で、`cargo package --list --locked` に大容量データやモデルが含まれない
 - [x] `README.md`・`LICENSE-APACHE`・`LICENSE-MIT`・`NOTICE`・`CHANGELOG.md`・`docs/pdfukei-integration.md`・`examples/pdfukei_adapter.rs`・`docs/eval/` が整備され、exact pin 依存とモデルストア分離の `pdfukei` 連携手順が明記されている
-- [ ] `pdfukei` の製品コードを変更せず結果メモ・台帳・PBI-26 着手可否を更新済み（オーナー手動の GitHub Release アップロード・crates.io 初回 publish と別リポジトリ `pdfukei` 側 CI 確認のみ残）
+- [x] `pdfukei` の製品コードを変更せず結果メモ・台帳・PBI-26 着手可否を更新し、`v0.1.0` の GitHub Release / crates.io 公開と `make release` 自動化を完了した（別リポジトリ `pdfukei` 側 CI 確認は PBI-26 着手時に実施）
