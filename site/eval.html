@@ -34,7 +34,7 @@
         <li><a href="#measurements">2. 実測データ</a></li>
         <li><a href="#history">3. 開発の変遷</a></li>
         <li><a href="#tradeoffs">4. トレードオフと制限</a></li>
-        <li><a href="#external-bench">5. 今後の外部ベンチマーク</a></li>
+        <li><a href="#external-bench">5. 外部ベンチマーク</a></li>
       </ul>
     </aside>
 
@@ -208,7 +208,7 @@
       </section>
 
       <section id="external-bench" class="guide-section">
-        <h2>5. 今後の外部ベンチマーク（PubLayNet + Manga109-s）</h2>
+        <h2>5. 外部ベンチマーク（PubLayNet + Manga109-s）</h2>
         <p>試験問題・文書超解像の評価で知られる代表的なデータセットを整理したうえで、本リポジトリでは <strong>PubLayNet</strong> と <strong>Manga109-s</strong> を「未チューニングのゼロショット外部ベンチマーク」として継続追跡します。</p>
         <div class="table-scroll">
           <table>
@@ -224,9 +224,36 @@
             </tbody>
           </table>
         </div>
-        <div class="callout warn" id="external-bench-status">
-          <strong>現在の状態（PBI-38 準備中）:</strong> PubLayNet（<code>validation</code> 20 頁）および Manga109-s 向けのゼロショット評価ハーネスと実測ベースラインを順次整備します。外部データセットの画像は Git 管理下や本サイトへは一切同梱しません。
+        <h3>PubLayNet <code>validation</code> 20 頁ゼロショット実測（<code>v0.1.0</code> 凍結モデル）</h3>
+        <p>学習・選定に一切使っていない英語学術 PDF（<code>jordanparker6/publaynet</code> <code>validation</code>、<code>offset=0</code> / <code>stride=5</code>、全頁 <code>612x792</code> px、文字ボックス 240・保護ボックス 24）に決定論的劣化（<code>seed=20261224</code>）を与えて計測しました。外部画像は Git 管理下・本サイトへ一切同梱していません。</p>
+        <div class="table-scroll">
+          <table class="num-table">
+            <thead>
+              <tr><th>方式</th><th>PSNR</th><th>SSIM</th><th>文字 PSNR</th><th>インク MAE</th><th>背景 MAE</th><th>保護 PSNR</th><th>保護輝度差</th><th>人工彩色</th><th>時間中央値</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>identity</code></td><td>19.80</td><td>0.7682</td><td>18.36</td><td>43.95</td><td>22.47</td><td>20.17</td><td>0.0399</td><td>0.15</td><td>0.0 ms</td></tr>
+              <tr><td><code>classical-1x</code></td><td>17.62</td><td>0.8040</td><td>15.44</td><td>67.48</td><td>16.28</td><td>19.17</td><td>0.0503</td><td>0.11</td><td>301.4 ms</td></tr>
+              <tr><td><code>classical-2x</code></td><td>16.50</td><td>0.7587</td><td>14.40</td><td><strong>34.48</strong></td><td>23.89</td><td>16.93</td><td>0.0453</td><td>0.10</td><td>109.5 ms</td></tr>
+              <tr><td><code>onnx-1x-aux-fp</code></td><td>19.44</td><td><strong>0.8139</strong></td><td>16.95</td><td>47.51</td><td><strong>10.68</strong></td><td><strong>20.87</strong></td><td><strong>0.0152</strong></td><td>0.01</td><td>2690.1 ms</td></tr>
+              <tr><td><code>onnx-1x-aux-tf</code></td><td>18.99</td><td>0.7839</td><td>16.95</td><td>47.51</td><td>10.88</td><td>20.56</td><td>0.0240</td><td>0.04</td><td>3157.7 ms</td></tr>
+              <tr><td><code>onnx-2x-fp</code></td><td>15.09</td><td>0.6519</td><td>12.57</td><td>73.33</td><td>19.23</td><td>17.03</td><td>0.0219</td><td><strong>0.00</strong></td><td>740.7 ms</td></tr>
+              <tr><td><code>onnx-2x-tf</code></td><td>15.07</td><td>0.6549</td><td>12.57</td><td>73.33</td><td>19.28</td><td>17.06</td><td>0.0230</td><td>0.02</td><td>640.6 ms</td></tr>
+            </tbody>
+          </table>
         </div>
+        <div class="callout" id="external-bench-status">
+          <strong>実測から分かったこと（PBI-38）:</strong> ドメイン外の英語学術 PDF でも <code>onnx-1x-aux-fp</code> は SSIM <strong>0.8139</strong>・背景 MAE <strong>10.68</strong>（<code>identity</code> 比で半減以上）・保護 PSNR <strong>20.87 dB</strong>・保護輝度差 <strong>0.0152</strong> と最良で、人工彩色 MAE も <strong>0.01</strong>（<code>2x-fp</code> は <strong>0.00</strong>）に抑えました。一方、<code>612x792</code> を 2x 縮小した <code>306x396</code> LR では英字本文が数画素高になるため、日本語中心学習の <code>onnx-2x-*</code> は PSNR 15 dB 台・インク MAE 73.33 と明確なドメインギャップが出ます。詳細は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-external-zero-shot-publaynet-v0.1.0.md">PubLayNet ゼロショット評価レポート</a> を参照してください。
+        </div>
+        <h3>Manga109-s ローカル評価コマンド（承認取得後）</h3>
+        <pre><code>PYTHONPATH=research/doc-restoration uv run --no-project --with numpy --with pillow \
+  python -m docres.cli external-bench eval-manga109s \
+  --data-dir /path/to/Manga109-s \
+  --out /tmp/docres-external-bench/manga109s-report \
+  --cli /path/to/doc-restoration \
+  --models-dir /path/to/v0.1.0-release-assets \
+  --ack-manga109s-license --max-pages-per-volume 2 --limit 20</code></pre>
+        <p class="note"><code>Manga109</code>（学術非商用限定）は不使用です。<code>hal-utokyo/Manga109-s</code> の個別承認・展開後にのみ <code>--ack-manga109s-license</code> 付きで実行でき、巻あたり抽出頁数は自動的に 20% 未満へ制限されます。</p>
         <div class="cta-row">
           <a class="btn" href="demo.html">ブラウザ比較デモを試す</a>
           <a class="btn-secondary" href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">生の評価レポートを見る</a>

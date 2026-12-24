@@ -6,7 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import audit, evaluate, fonts, generate, infer, tiling
+from . import audit, evaluate, external_bench, fonts, generate, infer, tiling
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -65,6 +65,35 @@ def _parser() -> argparse.ArgumentParser:
     e.add_argument("--dump-ocr", type=Path, help="also write raw OCR text to <dir>/<method>/<page_id>.txt "
                    "(a debugging side output, written as pages are scored)")
     e.add_argument("--cer-aggregation", choices=("micro", "page_mean", "page_median"), default="micro")
+
+    xb = sub.add_parser("external-bench", help="fetch and evaluate zero-shot external benchmarks outside the repo")
+    xb_sub = xb.add_subparsers(dest="external_command", required=True)
+
+    xf = xb_sub.add_parser("fetch-publaynet", help="fetch a strided PubLayNet validation subset outside the repo")
+    xf.add_argument("--out", type=Path, required=True)
+    xf.add_argument("--count", type=int, default=20)
+    xf.add_argument("--offset", type=int, default=0)
+    xf.add_argument("--stride", type=int, default=5)
+
+    xp = xb_sub.add_parser("eval-publaynet", help="evaluate frozen v0.1.0 models on local PubLayNet subset")
+    xp.add_argument("--data-dir", type=Path, required=True)
+    xp.add_argument("--out", type=Path, required=True)
+    xp.add_argument("--cli", type=Path, required=True)
+    xp.add_argument("--models-dir", type=Path, required=True)
+    xp.add_argument("--methods", default=",".join(external_bench.ALL_METHODS))
+    xp.add_argument("--limit", type=int, default=20)
+    xp.add_argument("--seed", type=int, default=20261224)
+
+    xm = xb_sub.add_parser("eval-manga109s", help="evaluate frozen v0.1.0 models on local Manga109-s")
+    xm.add_argument("--data-dir", type=Path, required=True)
+    xm.add_argument("--out", type=Path, required=True)
+    xm.add_argument("--cli", type=Path, required=True)
+    xm.add_argument("--models-dir", type=Path, required=True)
+    xm.add_argument("--ack-manga109s-license", action="store_true")
+    xm.add_argument("--methods", default=",".join(external_bench.ALL_METHODS))
+    xm.add_argument("--limit", type=int, default=20)
+    xm.add_argument("--max-pages-per-volume", type=int, default=2)
+    xm.add_argument("--seed", type=int, default=20261224)
     return p
 
 
@@ -97,6 +126,33 @@ def _run_evaluate(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "external-bench":
+            if args.external_command == "fetch-publaynet":
+                manifest = external_bench.fetch_publaynet_validation(
+                    args.out, count=args.count, offset=args.offset, stride=args.stride
+                )
+                print(manifest)
+                return 0
+            methods = [m.strip() for m in args.methods.split(",") if m.strip()]
+            restorer = external_bench.cli_restorer(args.cli, args.models_dir)
+            if args.external_command == "eval-publaynet":
+                samples = external_bench.load_publaynet_samples(args.data_dir, limit=args.limit)
+                report = external_bench.evaluate_external_benchmark(
+                    samples, methods, restorer, args.out, dataset_name="PubLayNet", seed=args.seed
+                )
+                print(f"evaluated {report['pages']} PubLayNet pages -> {args.out}")
+                return 0
+            samples = external_bench.load_manga109s_samples(
+                args.data_dir,
+                ack_license=args.ack_manga109s_license,
+                max_pages_per_volume=args.max_pages_per_volume,
+                limit=args.limit,
+            )
+            report = external_bench.evaluate_external_benchmark(
+                samples, methods, restorer, args.out, dataset_name="Manga109-s", seed=args.seed
+            )
+            print(f"evaluated {report['pages']} Manga109-s pages -> {args.out}")
+            return 0
         if args.command == "evaluate":
             return _run_evaluate(args)
         if args.command == "restore":
@@ -122,8 +178,8 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"audit: {problem}", file=sys.stderr)
         return 1 if problems else 0
-    except (generate.GenerationError, evaluate.EvaluationError, infer.InferenceError, fonts.FontError,
-            tiling.TilingError, OSError, ValueError) as exc:
+    except (generate.GenerationError, evaluate.EvaluationError, external_bench.ExternalBenchError,
+            infer.InferenceError, fonts.FontError, tiling.TilingError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
