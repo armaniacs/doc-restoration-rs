@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="doc-restoration"
 BUNDLE_DIR="$ROOT_DIR/dist/${APP_NAME}.app"
 ICONS_DIR="$ROOT_DIR/gui/src-tauri/icons"
-VERSION="${VERSION:-0.1.1}"
+VERSION="${VERSION:-0.2.0}"
 
 if [[ ! -s "$ICONS_DIR/icon.png" || ! -s "$ICONS_DIR/icon.icns" || ! -s "$ICONS_DIR/icon.ico" ]]; then
   python3 "$ROOT_DIR/scripts/generate-icon.py"

@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "doc-restoration"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "image",
  "rayon",
@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "doc-restoration-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "doc-restoration",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "doc-restoration-gui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "doc-restoration",
