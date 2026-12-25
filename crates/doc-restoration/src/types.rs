@@ -164,18 +164,19 @@ impl ModelSpec {
     }
 
     pub fn validate(&self) -> Result<(), RestorationError> {
-        if self.tile_size < 8 {
-            return Err(RestorationError::InvalidInput(format!(
-                "tile_size must be >= 8, got {}",
-                self.tile_size
-            )));
-        }
-        if self.overlap >= self.tile_size / 2 {
-            return Err(RestorationError::InvalidInput(format!(
-                "overlap ({}) must be < tile_size / 2 ({})",
-                self.overlap,
-                self.tile_size / 2
-            )));
+        match validate_tile_overlap(self.tile_size, self.overlap) {
+            Ok(()) => {}
+            Err(TilingError::TileTooSmall { tile_size }) => {
+                return Err(RestorationError::InvalidInput(format!(
+                    "tile_size must be >= 8, got {tile_size}"
+                )));
+            }
+            Err(TilingError::OverlapTooLarge { tile_size, overlap }) => {
+                return Err(RestorationError::InvalidInput(format!(
+                    "overlap ({overlap}) must be < tile_size / 2 ({})",
+                    tile_size / 2
+                )));
+            }
         }
         if let Some(ref digest) = self.expected_sha256 {
             if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -356,6 +357,25 @@ pub struct RestorationResult {
     pub used_mask: Option<GrayImage>,
     pub fallback_triggered: bool,
     pub fallback_reason: Option<String>,
+}
+
+/// Shared tiling invariant result used by model specs, manifests, and tile planning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TilingError {
+    TileTooSmall { tile_size: usize },
+    OverlapTooLarge { tile_size: usize, overlap: usize },
+}
+
+/// Single source of truth for static tile invariants (`tile_size >= 8`,
+/// `0 <= overlap < tile_size / 2`). Callers keep their public error variants.
+pub(crate) fn validate_tile_overlap(tile_size: usize, overlap: usize) -> Result<(), TilingError> {
+    if tile_size < 8 {
+        return Err(TilingError::TileTooSmall { tile_size });
+    }
+    if overlap >= tile_size / 2 {
+        return Err(TilingError::OverlapTooLarge { tile_size, overlap });
+    }
+    Ok(())
 }
 
 fn check_range(name: &str, value: f32, min: f32, max: f32) -> Result<(), RestorationError> {

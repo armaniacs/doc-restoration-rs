@@ -27,18 +27,20 @@ fn starts(length: usize, tile: usize, stride: usize) -> Vec<usize> {
 }
 
 pub(crate) fn validate_tiling(tile: usize, overlap: usize) -> Result<(), RestorationError> {
-    if tile < 8 {
-        return Err(RestorationError::InvalidInput(format!(
-            "tile size must be at least 8 pixels, got {tile}"
-        )));
+    match crate::types::validate_tile_overlap(tile, overlap) {
+        Ok(()) => Ok(()),
+        Err(crate::types::TilingError::TileTooSmall { tile_size }) => {
+            Err(RestorationError::InvalidInput(format!(
+                "tile size must be at least 8 pixels, got {tile_size}"
+            )))
+        }
+        Err(crate::types::TilingError::OverlapTooLarge { tile_size, overlap }) => {
+            Err(RestorationError::InvalidInput(format!(
+                "overlap ({overlap}) must be < tile / 2 ({})",
+                tile_size / 2
+            )))
+        }
     }
-    if overlap >= tile / 2 {
-        return Err(RestorationError::InvalidInput(format!(
-            "overlap ({overlap}) must be < tile / 2 ({})",
-            tile / 2
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) fn plan_tiles(

@@ -77,6 +77,39 @@ impl From<CliStrength> for ClassicalPreset {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_restore_options(
+    method: MethodChoice,
+    scale: CliScale,
+    region: CliRegion,
+    strength: CliStrength,
+    no_despeckle: bool,
+    no_whiten_bg: bool,
+    pages: Option<String>,
+    dpi: f32,
+    jpeg_quality: u8,
+) -> RestoreOptions {
+    let mut classical = ClassicalConfig::from_preset(strength.into());
+    if no_despeckle {
+        classical.despeckle_max_area = 0;
+    }
+    RestoreOptions {
+        scale: scale.into(),
+        method,
+        region: region.into(),
+        background: if no_whiten_bg {
+            BackgroundPolicy::KeepOriginal
+        } else {
+            BackgroundPolicy::WhitenPaper
+        },
+        classical,
+        dpi,
+        jpeg_quality,
+        pages,
+        ..RestoreOptions::default()
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Inspect page count, physical dimensions (pt), embedded image size, and estimated DPI.
@@ -214,25 +247,17 @@ fn run(cli: Cli) -> Result<(), AppError> {
                     }
                 }
             };
-            let mut classical = ClassicalConfig::from_preset(strength.into());
-            if no_despeckle {
-                classical.despeckle_max_area = 0;
-            }
-            let opts = RestoreOptions {
-                scale: scale.into(),
-                method: method_choice,
-                region: region.into(),
-                background: if no_whiten_bg {
-                    BackgroundPolicy::KeepOriginal
-                } else {
-                    BackgroundPolicy::WhitenPaper
-                },
-                classical,
+            let opts = build_restore_options(
+                method_choice,
+                scale,
+                region,
+                strength,
+                no_despeckle,
+                no_whiten_bg,
+                pages,
                 dpi,
                 jpeg_quality,
-                pages,
-                ..RestoreOptions::default()
-            };
+            );
             let summary = restore_file(&input, &output, &opts, None, |ev| {
                 eprintln!("[{}/{}] {}", ev.current_page, ev.total_pages, ev.phase);
             })?;
@@ -265,23 +290,17 @@ fn run(cli: Cli) -> Result<(), AppError> {
             dpi,
         } => {
             let parsed_methods = parse_compare_methods(&methods, tile_size, overlap)?;
-            let mut classical = ClassicalConfig::from_preset(strength.into());
-            if no_despeckle {
-                classical.despeckle_max_area = 0;
-            }
-            let opts = RestoreOptions {
-                scale: scale.into(),
-                region: region.into(),
-                background: if no_whiten_bg {
-                    BackgroundPolicy::KeepOriginal
-                } else {
-                    BackgroundPolicy::WhitenPaper
-                },
-                classical,
-                dpi,
+            let opts = build_restore_options(
+                MethodChoice::Classical,
+                scale,
+                region,
+                strength,
+                no_despeckle,
+                no_whiten_bg,
                 pages,
-                ..RestoreOptions::default()
-            };
+                dpi,
+                RestoreOptions::default().jpeg_quality,
+            );
             let summary = compare_file(&input, &output_dir, &parsed_methods, &opts, |ev| {
                 eprintln!("[{}/{}] {}", ev.current_page, ev.total_pages, ev.phase);
             })?;
@@ -306,5 +325,46 @@ fn main() -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_and_compare_share_option_construction() {
+        let restore_like = build_restore_options(
+            MethodChoice::Classical,
+            CliScale::X2,
+            CliRegion::FullPage,
+            CliStrength::Crisp,
+            true,
+            true,
+            Some("1-2".to_string()),
+            200.0,
+            90,
+        );
+        let compare_like = build_restore_options(
+            MethodChoice::Classical,
+            CliScale::X2,
+            CliRegion::FullPage,
+            CliStrength::Crisp,
+            true,
+            true,
+            Some("1-2".to_string()),
+            200.0,
+            RestoreOptions::default().jpeg_quality,
+        );
+        assert_eq!(
+            serde_json::to_value(&restore_like).unwrap(),
+            serde_json::to_value(&compare_like).unwrap()
+        );
+        let left = restore_like.to_restore_request().unwrap();
+        let right = compare_like.to_restore_request().unwrap();
+        assert_eq!(format!("{left:?}"), format!("{right:?}"));
+        assert_eq!(restore_like.classical.despeckle_max_area, 0);
+        assert_eq!(restore_like.background, BackgroundPolicy::KeepOriginal);
+        assert_eq!(restore_like.dpi, 200.0);
     }
 }

@@ -6,8 +6,8 @@ use image::{DynamicImage, GrayImage, Rgb, RgbImage};
 use rayon::prelude::*;
 
 use crate::classical::{
-    box_blur_f32, despeckle_isolated_paper_specks, restore_classical_1x, restore_classical_2x,
-    upscale_original_2x,
+    blurred_rgb_planes, despeckle_isolated_paper_specks, restore_classical_1x,
+    restore_classical_2x, upscale_original_2x,
 };
 use crate::error::RestorationError;
 use crate::mask::{
@@ -268,17 +268,7 @@ fn clamp_invented_chroma(input: &RgbImage, output: &RgbImage, scale: ScaleMode) 
     if total == 0 {
         return output.clone();
     }
-    let mut in_r = Vec::with_capacity(total);
-    let mut in_g = Vec::with_capacity(total);
-    let mut in_b = Vec::with_capacity(total);
-    for px in input.pixels() {
-        in_r.push(f32::from(px[0]) / 255.0);
-        in_g.push(f32::from(px[1]) / 255.0);
-        in_b.push(f32::from(px[2]) / 255.0);
-    }
-    let mr = box_blur_f32(&in_r, iw, ih, 2);
-    let mg = box_blur_f32(&in_g, iw, ih, 2);
-    let mb = box_blur_f32(&in_b, iw, ih, 2);
+    let (mr, mg, mb) = blurred_rgb_planes(input, 2);
     let allow_in: Vec<f32> = (0..total)
         .map(|i| {
             let max_c = mr[i].max(mg[i]).max(mb[i]);

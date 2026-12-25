@@ -22,11 +22,14 @@
 
 mod classical;
 pub mod error;
+mod interp;
 pub mod manifest;
 mod mask;
 mod onnx;
 mod paper;
 pub mod restorer;
+#[cfg(all(test, feature = "tract"))]
+mod test_support;
 #[cfg(any(feature = "tract", test))]
 mod tiling;
 pub mod types;

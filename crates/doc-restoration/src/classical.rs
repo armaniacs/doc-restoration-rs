@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use image::imageops::{resize, FilterType};
 use image::{Rgb, RgbImage};
 
+use crate::interp::upsample_bilinear_f32;
 use crate::types::ClassicalConfig;
 
 /// Upscale baseline used when `RestorationMethod::Original` is requested with `ScaleMode::X2`.
@@ -246,6 +247,25 @@ pub(crate) fn filter_isolated_binary_specks(
     out
 }
 
+/// Box-blurs the R, G, and B channels of `img` into normalized `0.0..=1.0` planes.
+pub(crate) fn blurred_rgb_planes(img: &RgbImage, radius: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let total = w * h;
+    let mut r = Vec::with_capacity(total);
+    let mut g = Vec::with_capacity(total);
+    let mut b = Vec::with_capacity(total);
+    for px in img.pixels() {
+        r.push(f32::from(px[0]) / 255.0);
+        g.push(f32::from(px[1]) / 255.0);
+        b.push(f32::from(px[2]) / 255.0);
+    }
+    (
+        box_blur_f32(&r, w, h, radius),
+        box_blur_f32(&g, w, h, radius),
+        box_blur_f32(&b, w, h, radius),
+    )
+}
+
 /// Separable box blur over a single-channel `f32` plane stored in row-major order.
 pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     if radius == 0 || width == 0 || height == 0 {
@@ -364,41 +384,6 @@ pub(crate) fn estimate_paper_bg_f32(
 ) -> Vec<f32> {
     let dilated = dilate_max_f32(lumas, width, height, radius);
     box_blur_f32(&dilated, width, height, radius)
-}
-
-fn upsample_bilinear_f32(
-    src: &[f32],
-    src_w: usize,
-    src_h: usize,
-    dst_w: usize,
-    dst_h: usize,
-) -> Vec<f32> {
-    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
-        return Vec::new();
-    }
-    let mut out = vec![0.0f32; dst_w * dst_h];
-    let scale_x = src_w as f32 / dst_w as f32;
-    let scale_y = src_h as f32 / dst_h as f32;
-    for y in 0..dst_h {
-        let sy = ((y as f32 + 0.5) * scale_y - 0.5).clamp(0.0, (src_h - 1) as f32);
-        let y0 = sy.floor() as usize;
-        let y1 = (y0 + 1).min(src_h - 1);
-        let wy = sy - y0 as f32;
-        for x in 0..dst_w {
-            let sx = ((x as f32 + 0.5) * scale_x - 0.5).clamp(0.0, (src_w - 1) as f32);
-            let x0 = sx.floor() as usize;
-            let x1 = (x0 + 1).min(src_w - 1);
-            let wx = sx - x0 as f32;
-            let v00 = src[y0 * src_w + x0];
-            let v10 = src[y0 * src_w + x1];
-            let v01 = src[y1 * src_w + x0];
-            let v11 = src[y1 * src_w + x1];
-            let top = v00 * (1.0 - wx) + v10 * wx;
-            let bot = v01 * (1.0 - wx) + v11 * wx;
-            out[y * dst_w + x] = top * (1.0 - wy) + bot * wy;
-        }
-    }
-    out
 }
 
 fn restore_classical_with_scale(
@@ -612,6 +597,18 @@ mod tests {
             "punctuation preserved"
         );
         assert_eq!(out.get_pixel(95, 55).0, [40, 30, 20], "photo dot preserved");
+    }
+
+    #[test]
+    fn blurred_rgb_planes_preserve_channel_order_and_normalization() {
+        let img = RgbImage::from_pixel(4, 3, Rgb([100, 150, 200]));
+        let (r, g, b) = blurred_rgb_planes(&img, 1);
+        assert_eq!(r.len(), 12);
+        for i in 0..12 {
+            assert!((r[i] - 100.0 / 255.0).abs() < 1e-6);
+            assert!((g[i] - 150.0 / 255.0).abs() < 1e-6);
+            assert!((b[i] - 200.0 / 255.0).abs() < 1e-6);
+        }
     }
 
     #[test]

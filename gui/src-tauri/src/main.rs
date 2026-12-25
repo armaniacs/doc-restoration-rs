@@ -24,6 +24,8 @@ use tauri::{AppHandle, Emitter, State};
 
 #[cfg(feature = "smoke")]
 mod smoke;
+#[cfg(any(test, feature = "smoke"))]
+mod test_support;
 
 const PAGE_CACHE_LIMIT: usize = 8;
 const PREVIEW_CACHE_LIMIT: usize = 12;
@@ -120,11 +122,56 @@ struct PageCacheKey {
 struct PreviewCacheKey {
     path: String,
     page: usize,
+    options: PreviewOptionsKey,
+}
+
+/// Normalized, hashable view of every `RestoreOptions` field that can affect a
+/// preview image. Derived from `RestoreOptions` so cache keys never parse GUI strings.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PreviewOptionsKey {
+    scale: ScaleMode,
+    method: MethodChoice,
+    region: RegionChoice,
+    background: BackgroundPolicy,
+    whiten_strength_bits: u32,
+    darken_strength_bits: u32,
+    sharpen_amount_bits: u32,
+    noise_deadzone_bits: u32,
+    blur_radius: usize,
+    despeckle_max_area: usize,
+    contrast_threshold_bits: u32,
+    edge_threshold_bits: u32,
+    chroma_threshold_bits: u32,
+    dilate_radius: usize,
+    feather_radius: usize,
+    min_text_ratio_bits: u32,
     dpi_bits: u32,
-    scale: u8,
-    method_key: String,
-    region_key: String,
-    whiten_bg: bool,
+    max_input_pixels: u64,
+}
+
+impl From<&RestoreOptions> for PreviewOptionsKey {
+    fn from(opts: &RestoreOptions) -> Self {
+        Self {
+            scale: opts.scale,
+            method: opts.method.clone(),
+            region: opts.region,
+            background: opts.background,
+            whiten_strength_bits: opts.classical.whiten_strength.to_bits(),
+            darken_strength_bits: opts.classical.darken_strength.to_bits(),
+            sharpen_amount_bits: opts.classical.sharpen_amount.to_bits(),
+            noise_deadzone_bits: opts.classical.noise_deadzone.to_bits(),
+            blur_radius: opts.classical.blur_radius,
+            despeckle_max_area: opts.classical.despeckle_max_area,
+            contrast_threshold_bits: opts.text_region.contrast_threshold.to_bits(),
+            edge_threshold_bits: opts.text_region.edge_threshold.to_bits(),
+            chroma_threshold_bits: opts.text_region.chroma_threshold.to_bits(),
+            dilate_radius: opts.text_region.dilate_radius,
+            feather_radius: opts.text_region.feather_radius,
+            min_text_ratio_bits: opts.text_region.min_text_ratio.to_bits(),
+            dpi_bits: opts.dpi.to_bits(),
+            max_input_pixels: opts.max_input_pixels,
+        }
+    }
 }
 
 type PageCacheEntry = Arc<(DynamicImage, PageGeometry)>;
@@ -289,27 +336,6 @@ impl GuiSideOptions {
         };
         opts.validate().map_err(format_gui_error)?;
         Ok(opts)
-    }
-
-    fn cache_method_key(&self) -> String {
-        match self.method.as_str() {
-            "classical" => format!(
-                "classical:{}:{}",
-                self.strength
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("standard"),
-                if self.despeckle { "despeckle" } else { "raw" }
-            ),
-            "onnx" => format!(
-                "onnx:{}:{}:{}:{}",
-                self.model_path.as_deref().unwrap_or(""),
-                self.expected_sha256.as_deref().unwrap_or(""),
-                self.tile_size.unwrap_or(256),
-                self.overlap.unwrap_or(16),
-            ),
-            other => other.to_string(),
-        }
     }
 }
 
@@ -564,20 +590,11 @@ fn load_page_cached(
     Ok(loaded)
 }
 
-fn make_preview_cache_key(
-    path: &str,
-    page: usize,
-    gui_opts: &GuiSideOptions,
-    scale: ScaleMode,
-) -> PreviewCacheKey {
+fn make_preview_cache_key(path: &str, page: usize, opts: &RestoreOptions) -> PreviewCacheKey {
     PreviewCacheKey {
         path: path.to_string(),
         page,
-        dpi_bits: gui_opts.dpi.to_bits(),
-        scale: scale.factor() as u8,
-        method_key: gui_opts.cache_method_key(),
-        region_key: gui_opts.region.clone(),
-        whiten_bg: gui_opts.whiten_bg,
+        options: PreviewOptionsKey::from(opts),
     }
 }
 
@@ -589,7 +606,7 @@ fn render_side_cached(
     gui_opts: &GuiSideOptions,
 ) -> Result<Arc<RenderedSide>, String> {
     let opts = gui_opts.to_restore_options(None)?;
-    let key = make_preview_cache_key(path, page, gui_opts, opts.scale);
+    let key = make_preview_cache_key(path, page, &opts);
     {
         let mut cache = state
             .preview_cache
@@ -963,53 +980,13 @@ mod tests {
         assert!(img.get_pixel(1, 0).0[3] > 0);
     }
 
-    fn make_synthetic_exam_page(w: u32, h: u32, seed: u32) -> image::RgbImage {
-        use image::Rgb;
-        let mut img = image::RgbImage::from_pixel(w, h, Rgb([242, 240, 235]));
-        let row_end = (h * 6) / 10;
-        let y_start = 24 + (seed % 3) * 6;
-        for y in (y_start..row_end).step_by(18) {
-            for x in (20..w.saturating_sub(20)).step_by(10) {
-                for dy in 0..10 {
-                    if y + dy < h {
-                        img.put_pixel(x, y + dy, Rgb([45, 45, 45]));
-                        if x + 1 < w {
-                            img.put_pixel(x + 1, y + dy, Rgb([60, 60, 60]));
-                        }
-                    }
-                }
-                if y + 4 < h && x + 6 < w {
-                    for dx in 0..6 {
-                        img.put_pixel(x + dx, y + 4, Rgb([55, 55, 55]));
-                    }
-                }
-            }
-        }
-        // Soft shaded figure block in the lower portion.
-        let box_top = (h * 65) / 100;
-        let box_bottom = (h * 88) / 100;
-        let box_left = w / 5;
-        let box_right = (w * 4) / 5;
-        for y in box_top..box_bottom {
-            for x in box_left..box_right {
-                let shade = (140 + ((x + y + seed * 17) % 45)) as u8;
-                img.put_pixel(x, y, Rgb([shade, shade.saturating_add(5), 210]));
-            }
-        }
-        img
+    fn write_synthetic_pdf(path: &Path, pages: usize, w: u32, h: u32) {
+        test_support::write_synthetic_pdf(path, pages, w, h).expect("write synthetic pdf");
     }
 
-    fn write_synthetic_pdf(path: &Path, pages: usize, w: u32, h: u32) {
-        let geom = PageGeometry {
-            width_pt: 595.28,
-            height_pt: 841.89,
-            rotation_deg: 0,
-        };
-        let rendered: Vec<_> = (0..pages)
-            .map(|i| (make_synthetic_exam_page(w, h, i as u32), geom))
-            .collect();
-        doc_restoration_cli::write_pdf_from_pages(&rendered, path, 90)
-            .expect("write synthetic pdf");
+    fn key_for_side(side: &GuiSideOptions) -> PreviewCacheKey {
+        let opts = side.to_restore_options(None).expect("valid side options");
+        make_preview_cache_key("exam.pdf", 1, &opts)
     }
 
     #[test]
@@ -1020,11 +997,9 @@ mod tests {
         standard.strength = Some("standard".to_string());
         let mut crisp = sample_side("1x", "classical", "text-first");
         crisp.strength = Some("crisp".to_string());
-        assert_ne!(mild.cache_method_key(), standard.cache_method_key());
-        assert_ne!(standard.cache_method_key(), crisp.cache_method_key());
-        assert!(mild.to_restore_options(None).is_ok());
-        assert!(standard.to_restore_options(None).is_ok());
-        assert!(crisp.to_restore_options(None).is_ok());
+        assert_ne!(key_for_side(&mild), key_for_side(&standard));
+        assert_ne!(key_for_side(&standard), key_for_side(&crisp));
+        assert_eq!(key_for_side(&standard), key_for_side(&standard));
 
         let mut bad = sample_side("1x", "classical", "text-first");
         bad.strength = Some("ultra".to_string());
@@ -1033,7 +1008,7 @@ mod tests {
         let mut raw = sample_side("1x", "classical", "text-first");
         raw.strength = Some("standard".to_string());
         raw.despeckle = false;
-        assert_ne!(raw.cache_method_key(), standard.cache_method_key());
+        assert_ne!(key_for_side(&raw), key_for_side(&standard));
         assert_eq!(
             raw.to_restore_options(None)
                 .expect("raw opts")
@@ -1058,9 +1033,114 @@ mod tests {
                 .background,
             BackgroundPolicy::WhitenPaper
         );
+        assert_ne!(key_for_side(&standard), key_for_side(&no_white));
+    }
+
+    #[test]
+    fn preview_cache_key_tracks_every_normalized_option_field() {
+        let base = RestoreOptions::default();
+        let base_key = make_preview_cache_key("exam.pdf", 1, &base);
+        assert_eq!(
+            base_key,
+            make_preview_cache_key("exam.pdf", 1, &RestoreOptions::default())
+        );
+
+        let mut variants = Vec::new();
+        let mut v = base.clone();
+        v.scale = ScaleMode::X2;
+        variants.push(v);
+        let mut v = base.clone();
+        v.method = MethodChoice::Original;
+        variants.push(v);
+        let mut v = base.clone();
+        v.region = RegionChoice::FullPage;
+        variants.push(v);
+        let mut v = base.clone();
+        v.background = BackgroundPolicy::KeepOriginal;
+        variants.push(v);
+        let mut v = base.clone();
+        v.classical.whiten_strength = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.classical.darken_strength = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.classical.sharpen_amount = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.classical.noise_deadzone = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.classical.blur_radius = 3;
+        variants.push(v);
+        let mut v = base.clone();
+        v.classical.despeckle_max_area = 0;
+        variants.push(v);
+        let mut v = base.clone();
+        v.text_region.contrast_threshold = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.text_region.edge_threshold = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.text_region.chroma_threshold = 0.1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.text_region.dilate_radius = 1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.text_region.feather_radius = 1;
+        variants.push(v);
+        let mut v = base.clone();
+        v.text_region.min_text_ratio = 0.01;
+        variants.push(v);
+        let mut v = base.clone();
+        v.dpi = 300.0;
+        variants.push(v);
+        let mut v = base.clone();
+        v.max_input_pixels = 1_000;
+        variants.push(v);
+        let mut v = base.clone();
+        v.method = MethodChoice::Onnx {
+            model_path: PathBuf::from("/tmp/a.onnx"),
+            expected_sha256: None,
+            tile_size: 256,
+            overlap: 16,
+        };
+        variants.push(v.clone());
+        if let MethodChoice::Onnx {
+            expected_sha256, ..
+        } = &mut v.method
+        {
+            *expected_sha256 = Some("a".repeat(64));
+        }
+        variants.push(v);
+        let mut v = base.clone();
+        v.method = MethodChoice::Onnx {
+            model_path: PathBuf::from("/tmp/a.onnx"),
+            expected_sha256: None,
+            tile_size: 128,
+            overlap: 16,
+        };
+        variants.push(v);
+        let mut v = base.clone();
+        v.method = MethodChoice::Onnx {
+            model_path: PathBuf::from("/tmp/a.onnx"),
+            expected_sha256: None,
+            tile_size: 256,
+            overlap: 8,
+        };
+        variants.push(v);
+        for variant in &variants {
+            assert_ne!(make_preview_cache_key("exam.pdf", 1, variant), base_key);
+        }
         assert_ne!(
-            make_preview_cache_key("exam.pdf", 1, &standard, ScaleMode::X1),
-            make_preview_cache_key("exam.pdf", 1, &no_white, ScaleMode::X1)
+            make_preview_cache_key("exam.pdf", 1, &variants[0]),
+            make_preview_cache_key("other.pdf", 1, &variants[0])
+        );
+        assert_ne!(
+            make_preview_cache_key("exam.pdf", 1, &variants[0]),
+            make_preview_cache_key("exam.pdf", 2, &variants[0])
         );
     }
 

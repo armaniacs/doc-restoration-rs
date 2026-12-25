@@ -42,14 +42,14 @@ Scenario: タイル不変条件と画像プリミティブの重複実装が共�
 ```
 
 ## 受け入れ基準
-- [ ] CLI の `Restore` と `Compare` で重複していた `RestoreOptions` 構築処理が共有関数 1 つに統合され、両サブコマンドの生成結果が同一であることをテストで確認する
-- [ ] `MethodChoice::Onnx` から `ModelSpec` を組む処理が共有メソッド 1 つになり、`RestoreOptions::validate` と `build_request_for_method` の両方がそれを使う
-- [ ] GUI の `PreviewCacheKey` は手書き文字列の列挙ではなく、正規化済み設定値（または `RestoreOptions` から導出したハッシュ可能な型）から生成される。プレビューに影響する全項目の変更で別キーになるテストがある
-- [ ] `tile_size >= 8` と `overlap < tile_size / 2` の検証が 1 箇所に集約され、`ModelSpec::validate` は `InvalidInput`、`ModelEntry::validate` は `ModelLoadError` の既存エラー種別を維持する
-- [ ] `sample_bilinear` / `upsample_bilinear_f32` と、RGB ブラー＋色度計算の重複が内部モジュールの共通ヘルパに統合され、既存テストの出力が一致する
-- [ ] テスト用の極小 ONNX ビルダー（`onnx.rs` と `tests/restoration_e2e.rs`）と合成ページ／PDF ビルダー（GUI テストと `smoke.rs`）が共有モジュールに統合され、重複定義が残らない
-- [ ] 外部から見た CLI/GUI/ライブラリの挙動、エラー variant、復元画素に変更がない
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] CLI の `Restore` と `Compare` で重複していた `RestoreOptions` 構築処理が共有関数 1 つに統合され、両サブコマンドの生成結果が同一であることをテストで確認する
+- [x] `MethodChoice::Onnx` から `ModelSpec` を組む処理が共有メソッド 1 つになり、`RestoreOptions::validate` と `build_request_for_method` の両方がそれを使う
+- [x] GUI の `PreviewCacheKey` は手書き文字列の列挙ではなく、正規化済み設定値（または `RestoreOptions` から導出したハッシュ可能な型）から生成される。プレビューに影響する全項目の変更で別キーになるテストがある
+- [x] `tile_size >= 8` と `overlap < tile_size / 2` の検証が 1 箇所に集約され、`ModelSpec::validate` は `InvalidInput`、`ModelEntry::validate` は `ModelLoadError` の既存エラー種別を維持する
+- [x] `sample_bilinear` / `upsample_bilinear_f32` と、RGB ブラー＋色度計算の重複が内部モジュールの共通ヘルパに統合され、既存テストの出力が一致する
+- [x] テスト用の極小 ONNX ビルダー（`onnx.rs` と `tests/restoration_e2e.rs`）と合成ページ／PDF ビルダー（GUI テストと `smoke.rs`）が共有モジュールに統合され、重複定義が残らない
+- [x] 外部から見た CLI/GUI/ライブラリの挙動、エラー variant、復元画素に変更がない
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -115,8 +115,8 @@ rg -n "sample_bilinear|upsample_bilinear_f32|minimal_onnx|make_synthetic_exam_pa
 - **過剰共通化**: 「変わる理由が同じ」ものだけをまとめる。特に GUI と CLI の表示ラベルなど、見た目が似ているだけの文字列を安易に共有化しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] 重複していた設定変換・不変条件・数値ヘルパ・テストフィクスチャが共有定義に置き換わっている
-- [ ] 外部挙動・エラー variant・復元画素に変更がない
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
-- [ ] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] 重複していた設定変換・不変条件・数値ヘルパ・テストフィクスチャが共有定義に置き換わっている
+- [x] 外部挙動・エラー variant・復元画素に変更がない
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している
