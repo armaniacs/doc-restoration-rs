@@ -2,7 +2,7 @@
 
 `scripts/release.sh` と `Makefile` により、事前検査・パッケージ監査・タグ作成/push・GitHub Release 作成/アセットアップロード・crates.io publish を **1 コマンド** で冪等に実行できます。
 
-`v0.1.0` は 2026-12-24 に crates.io（`doc-restoration = "=0.1.0"`）および GitHub Release `v0.1.0`（モデル 3 本 + `SHA256SUMS.txt`）へ公開済みです。
+`v0.1.0`（2026-12-24）・`v0.1.1`（2026-12-24）・`v0.2.0`（2026-12-25）を公開済みです。公式 ONNX モデル 3 本 + `SHA256SUMS.txt` は GitHub Release `v0.1.0` に同梱され、`v0.2.0` まで互換維持しています。
 
 ## 1. 標準手順（今後のリリース）
 
@@ -47,15 +47,20 @@ make package-check
 - 既存タグ（`HEAD` と同一コミット確認）、既存 GitHub Release アセット（不足分のみアップロード）、crates.io 公開済みバージョンはすべてスキップされるため、途中失敗後の再実行が安全です。
 - 公開後検証は `gh release view` / `gh release download` を使用するため、`PRIVATE` リポジトリでも動作します。
 
-## 4. `v0.1.0` 公開状況と注意点
+## 4. 公開状況と注意点
 
-- crates.io: `doc-restoration = "0.1.0"`（公開済み、2026-12-23T22:45:20Z）
-- GitHub Release: `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.1.0`
-  - `doc-restoration-1x-auxmask-v0.1.0.onnx` (`725538` B)
-  - `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` (`567351` B)
-  - `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` (`567379` B)
-  - `SHA256SUMS.txt` (`329` B)
-- **注意**: リポジトリが `PRIVATE` の場合、認証なしの `curl` で GitHub Release アセットを取得できないため、匿名配布が必要なタイミングで `PUBLIC` 化してください（`gh` 認証経由の取得は `PRIVATE` のまま可能です）。
+- crates.io:
+  - `doc-restoration = "0.1.0"`（公開済み、2026-12-23T22:45:20Z）
+  - `doc-restoration = "0.1.1"`（公開済み、2026-12-24）
+  - `doc-restoration = "0.2.0"`（公開済み、2026-12-25。図版保護つき印刷向け紙地白化 `BackgroundPolicy::WhitenPaper` 既定）
+- GitHub Release（リポジトリは `PUBLIC` 公開済み）:
+  - `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.2.0`（クレートのみ更新・公式モデル互換）
+  - `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.1.0`（公式モデル 3 本 + `SHA256SUMS.txt`）
+    - `doc-restoration-1x-auxmask-v0.1.0.onnx` (`725538` B)
+    - `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` (`567351` B)
+    - `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` (`567379` B)
+    - `SHA256SUMS.txt` (`329` B)
+- **補足**: `PRIVATE` リポジトリの場合は認証なしの `curl` で GitHub Release アセットを取得できませんが、本リポジトリは `PUBLIC` のため匿名取得が可能です（`gh` 認証経由でも取得可能）。
 
 ## 5. Trusted Publishing の設定（推奨）
 
@@ -64,5 +69,5 @@ make package-check
 
 ## 6. `pdfukei` 側（PBI-26、0.10.0 以降）への引き継ぎ
 
-- `crates/doc-restoration/manifest.json` と [`docs/pdfukei-integration.md`](pdfukei-integration.md) を参照し、`pdfukei` に `doc-restoration = "=0.1.0"` を追加して統合を進める
+- `crates/doc-restoration/manifest.json` と [`docs/pdfukei-integration.md`](pdfukei-integration.md) を参照し、`pdfukei` に `doc-restoration = "=0.2.0"` を追加して統合を進める
 - 公開後のモデル資産 URL（または認証済み `gh` 取得）で SHA-256 検証が通ることを確認してから `pdfukei` の PR をマージする

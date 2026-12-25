@@ -30,7 +30,7 @@
     <div class="hero" style="padding-bottom: 1.5rem;">
       <h1>比較デモと GUI / CLI 案内</h1>
       <p class="lead">GUI ツールを起動するのが面倒な方でも、下の比較画面で「原本 vs 古典 vs 1x/2x ONNX（文字優先 / 全頁一様）」の違いをブラウザ上でそのまま見比べられます。</p>
-      <p class="note">掲載画像はすべて SIL OFL-1.1 フォント（BIZ UDPGothic Regular / BIZ UDPMincho Regular）から生成した権利クリーンな合成ページです。実スキャン・過去問は一切含みません。</p>
+      <p class="note">掲載画像はすべて SIL OFL-1.1 フォント（BIZ UDPGothic Regular / BIZ UDPMincho Regular）から生成した権利クリーンな合成ページです。復元済み 18 件は <code>v0.2.0</code> の図版保護つき印刷向け紙地白化（<code>BackgroundPolicy::WhitenPaper</code>）で出力しています。実スキャン・過去問は一切含みません。</p>
     </div>
 
     <section id="browser-demo" style="padding-top: 1.5rem;">
@@ -78,13 +78,13 @@
       <p>ご自身のスキャン PDF や画像を確認したい場合は、同梱の Tauri v2 デスクトップ GUI（<code>doc-restoration-gui</code>）を使えます。すべてローカル端末内で処理され、外部へ送信しません。</p>
 
       <figure class="gui-showcase">
-        <img src="assets/gui-screenshot.webp" alt="doc-restoration-gui で権利クリーンな合成ページを分割比較している画面">
-        <figcaption><code>doc-restoration-gui</code> 画面例（権利クリーン合成ページ <code>val-0008</code> の原本 vs 1x 全頁一様 ONNX 比較）。</figcaption>
+        <img src="assets/gui-screenshot.webp" width="1240" height="820" alt="doc-restoration-gui v0.2.0 で権利クリーンな合成ページを紙地白化つきで分割比較している画面">
+        <figcaption><code>doc-restoration-gui v0.2.0</code> 画面例（権利クリーン合成ページ <code>val-0008</code> の原本 vs 1x 全頁一様 ONNX・<code>紙地白化（印刷）</code> ON 比較）。</figcaption>
       </figure>
 
       <div class="grid">
         <div class="card"><h3>比較モードが豊富</h3><p>スライダー分割・並列表示に加え、文字優先マスクオーバーレイと差分強調（<code>差分強調</code>）を切り替えて確認できます。</p></div>
-        <div class="card"><h3>複数ファイル・ページ操作</h3><p>ドラッグ&amp;ドロップで複数の PDF / JPEG / PNG をタブ管理し、ページ送り・100%/200%/400% 物理座標同期ズームに対応します。</p></div>
+        <div class="card"><h3>複数ファイル・紙地白化</h3><p>ドラッグ&amp;ドロップで複数の PDF / JPEG / PNG をタブ管理し、ページ送り・物理座標同期ズームと<code>紙地白化（印刷）</code>の切替に対応します。</p></div>
         <div class="card"><h3>そのまま書き出し</h3><p>確認した比較 B の設定で、現在のページまたは全頁を書き出せます。2x 超解像 PDF も元の物理寸法（pt）を維持します。</p></div>
       </div>
 
@@ -102,12 +102,12 @@ cargo run -p doc-restoration-gui
 
     <section id="cli-guide">
       <h2>3. コマンドライン（CLI）で比較・復元する</h2>
-      <p>WebView 非依存の純 Rust CLI（<code>doc-restoration-cli</code>）で、バッチ変換や並列比較ストリップ書き出しができます。</p>
+      <p>WebView 非依存の純 Rust CLI（<code>doc-restoration-cli</code>）で、バッチ変換や並列比較ストリップ書き出しができます。<code>v0.2.0</code> は既定で図版保護つき印刷向け紙地白化 ON です（原紙の色を残す場合は <code>--no-whiten-bg</code> を付与）。</p>
       <pre><code># 原本 vs 古典（並列比較ストリップを出力）
 cargo run -p doc-restoration-cli -- compare input.pdf -o compare-out \
   --methods original,classical --scale 2x --region text-first
 
-# 公式 2x ONNX モデル（SHA-256 検証付き）で PDF を復元
+# 公式 2x ONNX モデル（SHA-256 検証付き）で PDF を復元（原紙維持なら --no-whiten-bg）
 cargo run -p doc-restoration-cli -- restore input.pdf -o out-2x.pdf \
   --method onnx --scale 2x --region text-first --tile-size 128 \
   --model doc-restoration-2x-textfirst-t128-v0.1.0.onnx \
