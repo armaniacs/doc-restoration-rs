@@ -8,6 +8,11 @@
 
 | RICE | ファイル | 概要 | 種別 | 依存 | SP | 状態 |
 |---:|---|---|---|---|---:|---|
+| 9.6 | [2026-12-26-39-fix-text-mask-single-path.md](2026-12-26-39-fix-text-mask-single-path.md) | 文字マスク推定の単一経路化と実使用マスクの再利用 | fix | なし（2026-12-26 大局的コードレビュー発見） | 2 | 未着手 |
+| 6.0 | [2026-12-26-42-fix-pdf-document-session-page-loading.md](2026-12-26-42-fix-pdf-document-session-page-loading.md) | PDF 文書セッションによる 1 回パース・ページ読込境界 | fix | なし | 4 | 未着手 |
+| 6.0 | [2026-12-26-41-fix-gui-preview-payload-and-cache-budget.md](2026-12-26-41-fix-gui-preview-payload-and-cache-budget.md) | GUI プレビューの画像データ境界整理とバイト予算キャッシュ | fix | なし | 3 | 未着手 |
+| 3.8 | [2026-12-26-40-fix-config-conversion-and-invariants-dedup.md](2026-12-26-40-fix-config-conversion-and-invariants-dedup.md) | 設定変換・タイル不変条件・画像プリミティブの単一化 | fix | なし | 2 | 未着手 |
+| 3.2 | [2026-12-26-43-fix-onnx-model-verify-and-plan-cache-lifecycle.md](2026-12-26-43-fix-onnx-model-verify-and-plan-cache-lifecycle.md) | ONNX モデル検証とプランキャッシュのライフサイクル分離 | fix | なし | 5 | 未着手 |
 | 参考 6.83 | [2026-12-20-27-backlog-optional-research-dissemination.md](2026-12-20-27-backlog-optional-research-dissemination.md) | 研究成果の発信（任意・学会発表／技術記事／論文ドラフト） | backlog | PBI-25 完了後・価値ある成果とオーナー希望がある場合のみ | 3 | 任意・ON HOLD（主シーケンス外） |
 | 0.67 | [2026-12-20-33-backlog-inference-backend-comparison-spike.md](2026-12-20-33-backlog-inference-backend-comparison-spike.md) | 推論バックエンド比較スパイク（低優先） | backlog | PBI-23, PBI-28 | 3 | 任意・低優先 |
 
