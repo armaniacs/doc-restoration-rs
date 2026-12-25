@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use doc_restoration::RestorationError;
 use hayro::hayro_interpret::InterpreterSettings;
@@ -54,78 +55,151 @@ struct SingleImageRef {
     height: u32,
 }
 
+#[cfg(test)]
+static PDF_SESSION_OPEN_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn pdf_session_open_count() -> usize {
+    PDF_SESSION_OPEN_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_pdf_session_open_count() {
+    PDF_SESSION_OPEN_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Reusable PDF document session: parses the PDF once and serves page info and page images
+/// from the same in-memory document, including lazily cached bytes for `hayro` fallback.
+pub struct PdfSession {
+    path: PathBuf,
+    doc: Document,
+    hayro_bytes: Mutex<Option<Arc<Vec<u8>>>>,
+    estimated_bytes: usize,
+}
+
+impl PdfSession {
+    /// Opens one PDF file, rejecting missing, corrupt, or encrypted files explicitly.
+    pub fn open(path: &Path) -> Result<Self, AppError> {
+        #[cfg(test)]
+        PDF_SESSION_OPEN_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let doc = load_lopdf(path)?;
+        let estimated_bytes = fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
+        Ok(Self {
+            path: path.to_path_buf(),
+            doc,
+            hayro_bytes: Mutex::new(None),
+            estimated_bytes,
+        })
+    }
+
+    /// Approximate retained size in bytes for cache budgeting.
+    pub fn estimated_bytes(&self) -> usize {
+        self.estimated_bytes
+    }
+
+    /// Inspects the document using the already parsed `lopdf` representation.
+    pub fn info(&self) -> Result<DocumentInfo, AppError> {
+        let doc = &self.doc;
+        let page_map = doc.get_pages();
+        if page_map.is_empty() {
+            return Err(AppError::UnsupportedPdf(
+                "PDF contains no pages".to_string(),
+            ));
+        }
+
+        let mut pages = Vec::with_capacity(page_map.len());
+        for (page_num, page_id) in page_map {
+            let geom = page_geometry(doc, page_id)?;
+            let single = detect_single_scan_image(doc, page_id);
+            let embedded_image_size = single.as_ref().map(|s| (s.width, s.height));
+            let estimated_dpi = single
+                .as_ref()
+                .map(|s| estimate_dpi(s.width, s.height, geom));
+            pages.push(PageInfo {
+                page_number: page_num as usize,
+                width_pt: geom.width_pt,
+                height_pt: geom.height_pt,
+                rotation_deg: geom.rotation_deg,
+                single_scan_image: single.is_some(),
+                embedded_image_size,
+                estimated_dpi,
+            });
+        }
+
+        Ok(DocumentInfo {
+            format: InputFormat::Pdf,
+            page_count: pages.len(),
+            pages,
+        })
+    }
+
+    /// Loads one 1-based page as RGB `DynamicImage` plus original physical geometry.
+    ///
+    /// Uses lossless direct extraction for single-scan-image pages when possible, and falls back
+    /// to pure-Rust `hayro` rendering for vector/mixed pages or unsupported image filters.
+    pub fn load_page(
+        &self,
+        page_number: usize,
+        dpi: f32,
+        max_input_pixels: u64,
+    ) -> Result<(DynamicImage, PageGeometry), AppError> {
+        let doc = &self.doc;
+        let page_map = doc.get_pages();
+        let page_id = *page_map.get(&(page_number as u32)).ok_or_else(|| {
+            AppError::InvalidInput(format!("page {page_number} not found in PDF"))
+        })?;
+        let geom = page_geometry(doc, page_id)?;
+
+        // Check expected rendered pixel count before decoding or rasterizing.
+        let est_w = ((geom.width_pt * dpi / 72.0).round().max(1.0)) as u32;
+        let est_h = ((geom.height_pt * dpi / 72.0).round().max(1.0)) as u32;
+        check_pixel_budget(est_w, est_h, max_input_pixels)?;
+
+        if let Some(single) = detect_single_scan_image(doc, page_id) {
+            let (rot_w, rot_h) = if geom.rotation_deg == 90 || geom.rotation_deg == 270 {
+                (single.height, single.width)
+            } else {
+                (single.width, single.height)
+            };
+            check_pixel_budget(rot_w, rot_h, max_input_pixels)?;
+            if let Some(extracted) = extract_single_image(doc, &single, geom.rotation_deg) {
+                return Ok((DynamicImage::ImageRgb8(extracted), geom));
+            }
+        }
+
+        let data = self.hayro_bytes()?;
+        let rendered = render_page_with_hayro(data, page_number, dpi, max_input_pixels)?;
+        Ok((DynamicImage::ImageRgb8(rendered), geom))
+    }
+
+    fn hayro_bytes(&self) -> Result<Arc<Vec<u8>>, AppError> {
+        let mut guard = self
+            .hayro_bytes
+            .lock()
+            .map_err(|_| AppError::UnsupportedPdf("PDF session lock poisoned".to_string()))?;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let bytes = Arc::new(fs::read(&self.path)?);
+        *guard = Some(Arc::clone(&bytes));
+        Ok(bytes)
+    }
+}
+
 /// Inspects a PDF file using `lopdf`, rejecting encrypted or corrupt PDFs explicitly.
 pub fn inspect_pdf(path: &Path) -> Result<DocumentInfo, AppError> {
-    let doc = load_lopdf(path)?;
-    let page_map = doc.get_pages();
-    if page_map.is_empty() {
-        return Err(AppError::UnsupportedPdf(
-            "PDF contains no pages".to_string(),
-        ));
-    }
-
-    let mut pages = Vec::with_capacity(page_map.len());
-    for (page_num, page_id) in page_map {
-        let geom = page_geometry(&doc, page_id)?;
-        let single = detect_single_scan_image(&doc, page_id);
-        let embedded_image_size = single.as_ref().map(|s| (s.width, s.height));
-        let estimated_dpi = single
-            .as_ref()
-            .map(|s| estimate_dpi(s.width, s.height, geom));
-        pages.push(PageInfo {
-            page_number: page_num as usize,
-            width_pt: geom.width_pt,
-            height_pt: geom.height_pt,
-            rotation_deg: geom.rotation_deg,
-            single_scan_image: single.is_some(),
-            embedded_image_size,
-            estimated_dpi,
-        });
-    }
-
-    Ok(DocumentInfo {
-        format: InputFormat::Pdf,
-        page_count: pages.len(),
-        pages,
-    })
+    PdfSession::open(path)?.info()
 }
 
 /// Loads one 1-based PDF page as RGB `DynamicImage` plus original physical geometry.
-///
-/// Uses lossless direct extraction for single-scan-image pages when possible, and falls back
-/// to pure-Rust `hayro` rendering for vector/mixed pages or unsupported image filters.
 pub fn load_pdf_page_image(
     path: &Path,
     page_number: usize,
     dpi: f32,
     max_input_pixels: u64,
 ) -> Result<(DynamicImage, PageGeometry), AppError> {
-    let doc = load_lopdf(path)?;
-    let page_map = doc.get_pages();
-    let page_id = *page_map
-        .get(&(page_number as u32))
-        .ok_or_else(|| AppError::InvalidInput(format!("page {page_number} not found in PDF")))?;
-    let geom = page_geometry(&doc, page_id)?;
-
-    // Check expected rendered pixel count before decoding or rasterizing.
-    let est_w = ((geom.width_pt * dpi / 72.0).round().max(1.0)) as u32;
-    let est_h = ((geom.height_pt * dpi / 72.0).round().max(1.0)) as u32;
-    check_pixel_budget(est_w, est_h, max_input_pixels)?;
-
-    if let Some(single) = detect_single_scan_image(&doc, page_id) {
-        let (rot_w, rot_h) = if geom.rotation_deg == 90 || geom.rotation_deg == 270 {
-            (single.height, single.width)
-        } else {
-            (single.width, single.height)
-        };
-        check_pixel_budget(rot_w, rot_h, max_input_pixels)?;
-        if let Some(extracted) = extract_single_image(&doc, &single, geom.rotation_deg) {
-            return Ok((DynamicImage::ImageRgb8(extracted), geom));
-        }
-    }
-
-    let rendered = render_page_with_hayro(path, page_number, dpi, max_input_pixels)?;
-    Ok((DynamicImage::ImageRgb8(rendered), geom))
+    PdfSession::open(path)?.load_page(page_number, dpi, max_input_pixels)
 }
 
 /// Writes RGB page images into a PDF while keeping each page's physical MediaBox (pt) unchanged.
@@ -479,12 +553,11 @@ fn apply_rotation(img: RgbImage, rotation_deg: i32) -> RgbImage {
 }
 
 fn render_page_with_hayro(
-    path: &Path,
+    data: Arc<Vec<u8>>,
     page_number: usize,
     dpi: f32,
     max_input_pixels: u64,
 ) -> Result<RgbImage, AppError> {
-    let data = fs::read(path)?;
     let pdf = Pdf::new(data)
         .map_err(|e| AppError::UnsupportedPdf(format!("hayro failed to load PDF: {e:?}")))?;
     let pages = pdf.pages();
@@ -549,4 +622,117 @@ pub fn page_media_boxes(path: &Path) -> Result<BTreeMap<usize, PageGeometry>, Ap
             )
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Rgb, RgbImage};
+    use tempfile::tempdir;
+
+    fn tiny_pdf(path: &Path, pages: usize) {
+        let geom = PageGeometry {
+            width_pt: 100.0,
+            height_pt: 150.0,
+            rotation_deg: 0,
+        };
+        let rendered: Vec<_> = (0..pages)
+            .map(|i| {
+                (
+                    RgbImage::from_pixel(32, 48, Rgb([40 + i as u8 * 10, 40, 40])),
+                    geom,
+                )
+            })
+            .collect();
+        write_pdf_from_pages(&rendered, path, 90).expect("write synthetic pdf");
+    }
+
+    fn tiny_vector_pdf(path: &Path, pages: usize) {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::with_capacity(pages);
+        for _ in 0..pages {
+            let ops = Content {
+                operations: vec![
+                    Operation::new("re", vec![10.into(), 10.into(), 50.into(), 50.into()]),
+                    Operation::new("f", vec![]),
+                ],
+            };
+            let content_id = doc.add_object(Stream::new(dictionary! {}, ops.encode().unwrap()));
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => Object::Reference(pages_id),
+                "MediaBox" => vec![0.into(), 0.into(), 100.into(), 150.into()],
+                "Resources" => dictionary! {},
+                "Contents" => Object::Reference(content_id),
+            });
+            kids.push(Object::Reference(page_id));
+        }
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => pages as i64,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => Object::Reference(pages_id),
+        });
+        doc.trailer.set("Root", Object::Reference(catalog_id));
+        doc.save(path).unwrap();
+    }
+
+    #[test]
+    fn pdf_session_caches_bytes_for_hayro_fallback_across_pages() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("vector.pdf");
+        tiny_vector_pdf(&path, 2);
+
+        reset_pdf_session_open_count();
+        let session = PdfSession::open(&path).unwrap();
+        let (page1, _) = session.load_page(1, 72.0, 25_000_000).unwrap();
+        assert_eq!((page1.width(), page1.height()), (100, 150));
+
+        // If fallback re-reads the file per page, page 2 would fail after removal.
+        fs::remove_file(&path).unwrap();
+        let (page2, _) = session.load_page(2, 72.0, 25_000_000).unwrap();
+        assert_eq!(
+            (page2.width(), page2.height()),
+            (page1.width(), page1.height())
+        );
+        assert_eq!(pdf_session_open_count(), 1);
+    }
+
+    #[test]
+    fn pdf_session_parses_document_once_across_info_and_pages() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("two.pdf");
+        tiny_pdf(&path, 2);
+
+        reset_pdf_session_open_count();
+        let session = PdfSession::open(&path).unwrap();
+        assert_eq!(pdf_session_open_count(), 1);
+
+        let info = session.info().unwrap();
+        assert_eq!(info.page_count, 2);
+        assert_eq!(session.info().unwrap(), info);
+
+        let (img1, geom1) = session.load_page(1, 150.0, 25_000_000).unwrap();
+        let (img2, _geom2) = session.load_page(2, 150.0, 25_000_000).unwrap();
+        assert_eq!((img1.width(), img1.height()), (32, 48));
+        assert_eq!((img2.width(), img2.height()), (32, 48));
+        assert!((geom1.width_pt - 100.0).abs() < 1e-3);
+        assert!((geom1.height_pt - 150.0).abs() < 1e-3);
+        assert_eq!(
+            pdf_session_open_count(),
+            1,
+            "info and page loads must reuse the opened session"
+        );
+        assert_eq!(
+            session.estimated_bytes(),
+            fs::metadata(&path).unwrap().len() as usize
+        );
+    }
 }

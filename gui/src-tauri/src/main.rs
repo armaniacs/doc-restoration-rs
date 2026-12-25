@@ -14,8 +14,8 @@ use doc_restoration::{
     BackgroundPolicy, ClassicalConfig, ClassicalPreset, Restorer, RestorerConfig, ScaleMode,
 };
 use doc_restoration_cli::{
-    inspect_input, load_page, preview_page, restore_file, AppError, DocumentInfo, MethodChoice,
-    PageGeometry, RegionChoice, RestoreOptions, RestoreSummary,
+    preview_page, restore_file, AppError, DocumentInfo, InputDocument, MethodChoice, PageGeometry,
+    RegionChoice, RestoreOptions, RestoreSummary,
 };
 use image::imageops::{resize, FilterType};
 use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, RgbImage, Rgba, RgbaImage};
@@ -27,10 +27,12 @@ mod smoke;
 
 const PAGE_CACHE_LIMIT: usize = 8;
 const PREVIEW_CACHE_LIMIT: usize = 12;
+const DOCUMENT_CACHE_LIMIT: usize = 4;
 // The pixel budget allows up to 25M input pixels per page, so entry-count caps alone
 // cannot bound memory; keep explicit byte budgets for decoded pages and previews.
 const PAGE_CACHE_MAX_BYTES: usize = 512 * 1024 * 1024;
 const PREVIEW_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
+const DOCUMENT_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 struct BoundedCache<K, V> {
@@ -128,10 +130,13 @@ struct PreviewCacheKey {
 type PageCacheEntry = Arc<(DynamicImage, PageGeometry)>;
 type PageCache = Arc<Mutex<BoundedCache<PageCacheKey, PageCacheEntry>>>;
 type PreviewCache = Arc<Mutex<BoundedCache<PreviewCacheKey, Arc<RenderedSide>>>>;
+type CachedDocument = Arc<Mutex<InputDocument>>;
+type DocumentCache = Arc<Mutex<BoundedCache<String, CachedDocument>>>;
 
 #[derive(Clone)]
 struct AppState {
     restorer: Arc<Restorer>,
+    document_cache: DocumentCache,
     page_cache: PageCache,
     preview_cache: PreviewCache,
     cancel_flag: Arc<AtomicBool>,
@@ -139,6 +144,10 @@ struct AppState {
 
 fn page_entry_bytes(entry: &Arc<(DynamicImage, PageGeometry)>) -> usize {
     entry.0.as_bytes().len()
+}
+
+fn document_entry_bytes(doc: &CachedDocument) -> usize {
+    doc.lock().map(|d| d.estimated_bytes()).unwrap_or(0)
 }
 
 fn rendered_side_bytes(side: &Arc<RenderedSide>) -> usize {
@@ -158,6 +167,11 @@ impl Default for AppState {
             .unwrap_or_else(|e| panic!("failed to initialize Restorer: {e}"));
         Self {
             restorer: Arc::new(restorer),
+            document_cache: Arc::new(Mutex::new(BoundedCache::new(
+                DOCUMENT_CACHE_LIMIT,
+                DOCUMENT_CACHE_MAX_BYTES,
+                document_entry_bytes,
+            ))),
             page_cache: Arc::new(Mutex::new(BoundedCache::new(
                 PAGE_CACHE_LIMIT,
                 PAGE_CACHE_MAX_BYTES,
@@ -497,6 +511,22 @@ fn side_payload(side: &RenderedSide) -> Result<SideRenderPayload, String> {
     })
 }
 
+fn get_document_cached(state: &AppState, path: &str) -> Result<CachedDocument, String> {
+    let mut cache = state
+        .document_cache
+        .lock()
+        .map_err(|_| "文書キャッシュロックに失敗しました".to_string())?;
+    if let Some(hit) = cache.get(&path.to_string()) {
+        return Ok(hit);
+    }
+    // Keep the cache lock while opening so concurrent previews for the same path
+    // share one parsed document instead of racing duplicate parses.
+    let opened = InputDocument::open(Path::new(path)).map_err(format_gui_error)?;
+    let doc = Arc::new(Mutex::new(opened));
+    cache.insert(path.to_string(), Arc::clone(&doc));
+    Ok(doc)
+}
+
 fn load_page_cached(
     state: &AppState,
     path: &str,
@@ -517,15 +547,15 @@ fn load_page_cached(
             return Ok(hit);
         }
     }
-    let loaded = Arc::new(
-        load_page(
-            Path::new(path),
-            page,
-            dpi,
-            state.restorer.config().max_input_pixels,
-        )
-        .map_err(format_gui_error)?,
-    );
+    let document = get_document_cached(state, path)?;
+    let loaded = Arc::new({
+        let guard = document
+            .lock()
+            .map_err(|_| "文書セッションのロックに失敗しました".to_string())?;
+        guard
+            .load_page(page, dpi, state.restorer.config().max_input_pixels)
+            .map_err(format_gui_error)?
+    });
     let mut cache = state
         .page_cache
         .lock()
@@ -612,9 +642,17 @@ fn default_export_path(
 }
 
 #[tauri::command]
-async fn inspect_document(path: String) -> Result<DocumentInfo, String> {
+async fn inspect_document(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DocumentInfo, String> {
+    let local_state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        inspect_input(Path::new(&path)).map_err(format_gui_error)
+        let document = get_document_cached(&local_state, &path)?;
+        let guard = document
+            .lock()
+            .map_err(|_| "文書セッションのロックに失敗しました".to_string())?;
+        guard.info().map_err(format_gui_error)
     })
     .await
     .map_err(|e| format!("処理スレッドエラー: {e}"))?
@@ -1051,6 +1089,25 @@ mod tests {
     }
 
     #[test]
+    fn document_cache_reuses_session_for_same_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("session.pdf");
+        write_synthetic_pdf(&pdf_path, 2, 240, 320);
+        let state = AppState::default();
+        let path = pdf_path.to_string_lossy().to_string();
+        let first = get_document_cached(&state, &path).expect("first document");
+        let second = get_document_cached(&state, &path).expect("cached document");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(state.document_cache.lock().expect("lock").len(), 1);
+        let second_page = second
+            .lock()
+            .expect("lock")
+            .load_page(2, 150.0, 25_000_000)
+            .expect("load page 2");
+        assert_eq!((second_page.0.width(), second_page.0.height()), (240, 320));
+    }
+
+    #[test]
     fn preview_cache_reuses_shared_rendered_side() {
         let dir = tempfile::tempdir().expect("tempdir");
         let pdf_path = dir.path().join("cache.pdf");
@@ -1098,7 +1155,10 @@ mod tests {
         let out_pdf = dir.path().join("exam-out.pdf");
         write_synthetic_pdf(&pdf_path, 2, 240, 320);
 
-        let info = inspect_input(&pdf_path).expect("inspect");
+        let info = InputDocument::open(&pdf_path)
+            .expect("open")
+            .info()
+            .expect("inspect");
         let info_json = serde_json::to_value(&info).expect("info json");
         assert!(info_json.get("page_count").is_some());
         assert!(info_json.get("pageCount").is_none());
