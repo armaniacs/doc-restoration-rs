@@ -7,11 +7,11 @@ use rayon::prelude::*;
 
 use crate::classical::{
     box_blur_f32, despeckle_isolated_paper_specks, restore_classical_1x, restore_classical_2x,
-    rgb_luma, upscale_original_2x,
+    upscale_original_2x,
 };
 use crate::error::RestorationError;
 use crate::mask::{
-    estimate_halftone_guard, estimate_text_mask, estimate_text_mask_with_halftone, feather_blend,
+    estimate_text_mask, estimate_text_mask_with_halftone, feather_blend, luma_and_halftone_planes,
 };
 use crate::onnx::PlanCache;
 use crate::paper::{analyze_paper_and_protection, snap_near_white_paper, whiten_paper_background};
@@ -94,10 +94,7 @@ impl Restorer {
             || (req.background == BackgroundPolicy::WhitenPaper
                 && !matches!(req.method, RestorationMethod::Original));
         let precomputed = if need_lumas {
-            let (w, h) = (working_rgb.width() as usize, working_rgb.height() as usize);
-            let lumas: Vec<f32> = working_rgb.pixels().map(|p| rgb_luma(p.0)).collect();
-            let (ht_core, ht_guard) = estimate_halftone_guard(&lumas, w, h);
-            Some((lumas, ht_core, ht_guard))
+            Some(luma_and_halftone_planes(&working_rgb))
         } else {
             None
         };
@@ -160,8 +157,8 @@ impl Restorer {
                     .as_ref()
                     .expect("precomputed luminance must exist for WhitenPaper");
                 let analysis = analyze_paper_and_protection(&working_rgb, lumas, ht_guard);
-                let mut out = match mask_opt {
-                    Some(ref mask) => {
+                let mut out = match mask_opt.as_ref() {
+                    Some(mask) => {
                         let bg_clean = whiten_paper_background(&bg, &analysis, req.scale);
                         feather_blend(&text_path, &bg_clean, mask)
                     }
@@ -170,11 +167,17 @@ impl Restorer {
                 snap_near_white_paper(&mut out, &analysis, req.scale);
                 out
             } else {
-                match mask_opt {
-                    Some(ref mask) => feather_blend(&text_path, &bg, mask),
+                match mask_opt.as_ref() {
+                    Some(mask) => feather_blend(&text_path, &bg, mask),
                     None => text_path,
                 }
             }
+        };
+        // Only report a mask when the page actually blended through it.
+        let used_mask = if fallback_triggered || matches!(req.method, RestorationMethod::Original) {
+            None
+        } else {
+            mask_opt
         };
 
         Ok(RestorationResult {
@@ -182,6 +185,7 @@ impl Restorer {
             scale: req.scale,
             elapsed: start.elapsed(),
             mask_stats,
+            used_mask,
             fallback_triggered,
             fallback_reason,
         })

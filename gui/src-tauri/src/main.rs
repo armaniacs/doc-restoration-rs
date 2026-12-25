@@ -101,7 +101,7 @@ struct PreviewCacheKey {
 struct AppState {
     restorer: Arc<Restorer>,
     page_cache: Arc<Mutex<BoundedCache<PageCacheKey, (DynamicImage, PageGeometry)>>>,
-    preview_cache: Arc<Mutex<BoundedCache<PreviewCacheKey, SideRenderPayload>>>,
+    preview_cache: Arc<Mutex<BoundedCache<PreviewCacheKey, CachedSideRender>>>,
     cancel_flag: Arc<AtomicBool>,
 }
 
@@ -266,6 +266,12 @@ struct SideRenderPayload {
     text_pixel_ratio: Option<f32>,
     fallback_triggered: bool,
     fallback_reason: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedSideRender {
+    payload: SideRenderPayload,
+    used_mask: Option<GrayImage>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -472,7 +478,7 @@ fn render_side_cached(
     page: usize,
     img: &DynamicImage,
     gui_opts: &GuiSideOptions,
-) -> Result<SideRenderPayload, String> {
+) -> Result<CachedSideRender, String> {
     let opts = gui_opts.to_restore_options(None)?;
     let key = make_preview_cache_key(path, page, gui_opts, opts.scale);
     {
@@ -485,7 +491,7 @@ fn render_side_cached(
         }
     }
 
-    let preview = preview_page(&state.restorer, img, &opts, false).map_err(format_gui_error)?;
+    let preview = preview_page(&state.restorer, img, &opts, true).map_err(format_gui_error)?;
     let payload = SideRenderPayload {
         data_url: encode_png_data_url(&preview.image)?,
         width: preview.image.width(),
@@ -495,13 +501,17 @@ fn render_side_cached(
         fallback_triggered: preview.fallback_triggered,
         fallback_reason: preview.fallback_reason,
     };
+    let cached = CachedSideRender {
+        payload,
+        used_mask: preview.mask,
+    };
 
     let mut cache = state
         .preview_cache
         .lock()
         .map_err(|_| "プレビューキャッシュロックに失敗しました".to_string())?;
-    cache.insert(key, payload.clone());
-    Ok(payload)
+    cache.insert(key, cached.clone());
+    Ok(cached)
 }
 
 #[tauri::command]
@@ -550,19 +560,17 @@ fn run_render_comparison(
     let left = render_side_cached(state, &req.path, req.page, &left_img, &req.left)?;
     let right = render_side_cached(state, &req.path, req.page, &right_img, &req.right)?;
     let mask_data_url = if req.include_mask {
-        let right_opts = req.right.to_restore_options(None)?;
-        let mask = state
-            .restorer
-            .estimate_text_mask(&right_img, &right_opts.text_region)
-            .map_err(|e| format!("文字マスク生成に失敗しました: {e}"))?;
-        Some(mask_to_rgba_overlay_png(&mask)?)
+        match right.used_mask.as_ref() {
+            Some(mask) => Some(mask_to_rgba_overlay_png(mask)?),
+            None => None,
+        }
     } else {
         None
     };
 
     let (diff_data_url, diff_changed_ratio) = if req.include_diff {
-        let l_img = decode_png_data_url(&left.data_url)?;
-        let r_img = decode_png_data_url(&right.data_url)?;
+        let l_img = decode_png_data_url(&left.payload.data_url)?;
+        let r_img = decode_png_data_url(&right.payload.data_url)?;
         let (url, ratio) = diff_to_rgba_overlay_png(&l_img, &r_img)?;
         (Some(url), Some(ratio))
     } else {
@@ -573,8 +581,8 @@ fn run_render_comparison(
         page: req.page,
         width_pt: left_geom.width_pt,
         height_pt: left_geom.height_pt,
-        left,
-        right,
+        left: left.payload,
+        right: right.payload,
         mask_data_url,
         diff_data_url,
         diff_changed_ratio,
@@ -1043,6 +1051,31 @@ mod tests {
         assert_eq!(second.right.height, first.right.height);
         assert_eq!(state.page_cache.lock().expect("lock").len(), 1);
         assert_eq!(state.preview_cache.lock().expect("lock").len(), 2);
+    }
+
+    #[test]
+    fn render_comparison_full_page_has_no_mask_overlay() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("exam_full.pdf");
+        write_synthetic_pdf(&pdf_path, 1, 240, 320);
+
+        let state = AppState::default();
+        let resp = run_render_comparison(
+            &state,
+            ComparePreviewRequest {
+                path: pdf_path.to_string_lossy().to_string(),
+                page: 1,
+                left: sample_side("1x", "original", "full-page"),
+                right: sample_side("1x", "classical", "full-page"),
+                include_mask: true,
+                include_diff: false,
+            },
+        )
+        .expect("full-page preview");
+        assert!(
+            resp.mask_data_url.is_none(),
+            "full-page mode must not advertise a blend mask"
+        );
     }
 
     #[test]

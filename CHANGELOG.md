@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `RestorationResult::used_mask: Option<GrayImage>` exposes the text soft mask actually used for blending (`TextPrioritized` / `CustomMask`; `None` for `FullPage`, `Original`, and safe fallback). CLI/GUI previews now reuse this mask instead of re-estimating from the raw image, so the displayed overlay matches the despeckled input used by restoration (PBI-39).
+
+### Breaking Changes
+- `RestorationResult` adds `used_mask`. Callers constructing `RestorationResult` literals must specify it (or consume results via `Restorer`). GUI mask overlay is no longer shown for `FullPage` or `Original` previews because no blend mask was used.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

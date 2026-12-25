@@ -92,6 +92,15 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
     (large_core, dilated_guard)
 }
 
+/// Computes luminance, halftone core, and halftone guard planes for `img` once so
+/// mask estimation and background protection share the same preprocessing inputs.
+pub(crate) fn luma_and_halftone_planes(img: &RgbImage) -> (Vec<f32>, Vec<bool>, Vec<bool>) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+    let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
+    (lumas, halftone_core, halftone_guard)
+}
+
 /// Estimates a soft text probability mask (`0` = protect, `255` = prioritize text) and stats.
 pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (GrayImage, MaskStats) {
     let (w_u32, h_u32) = img.dimensions();
@@ -106,8 +115,7 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
             },
         );
     }
-    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
-    let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
+    let (lumas, halftone_core, halftone_guard) = luma_and_halftone_planes(img);
     estimate_text_mask_with_halftone(img, cfg, &lumas, &halftone_core, &halftone_guard)
 }
 

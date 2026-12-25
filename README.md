@@ -82,6 +82,8 @@ fn restore_example(img: &DynamicImage, model_dir: &std::path::Path) -> Result<Dy
 }
 ```
 
+`RestorationResult::used_mask` は実際にブレンドへ使われた文字マスク（`Option<GrayImage>`）を返します。`TextPrioritized` は使用マスク、`CustomMask` は渡したマスク、`FullPage` / `Original` / 安全フォールバック時は `None` です。CLI/GUI のプレビューもこの値を再利用するため、表示されるマスクと復元に使われたマスクが一致します。
+
 ### 公式 v0.1.0 モデル資産（クレート tarball 外・別配布）
 
 学習済み ONNX モデルは Git や crates.io tarball に含まれません。`crates/doc-restoration/manifest.json` に固定 URL・サイズ・SHA-256 を記録し、GitHub Release `v0.1.0` から別配布します（ライセンス: `MIT OR Apache-2.0`）。

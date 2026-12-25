@@ -351,6 +351,9 @@ pub struct RestorationResult {
     pub scale: ScaleMode,
     pub elapsed: Duration,
     pub mask_stats: Option<MaskStats>,
+    /// The soft text mask actually used to blend the restored text path over the background
+    /// path. `None` when no blend mask was applied (`FullPage`, `Original`, or safe fallback).
+    pub used_mask: Option<GrayImage>,
     pub fallback_triggered: bool,
     pub fallback_reason: Option<String>,
 }
