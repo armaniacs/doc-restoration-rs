@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f1e9">
-  <title>doc-restoration | 評価・ベンチマークと設計の変遷</title>
-  <meta name="description" content="doc-restoration v0.1.0 / v0.1.1 の A4 150 DPI CPU 速度・RSS ベンチマーク、--unseal-test 評価、ラウンド 1 からの変遷、今後の PubLayNet / Manga109-s ベンチマーク方針を実測とともに解説します。">
+  <title>doc-restoration | v0.2.0 評価・ベンチマークと設計の変遷</title>
+  <meta name="description" content="doc-restoration v0.2.0 の図版保護つき印刷向け紙地白化（WhitenPaper）、A4 150 DPI CPU 速度・RSS 実測、凍結 v0.1.0 公式モデルの --unseal-test 評価、v0.2.0-rc マルチスケール 2x 候補実験と PubLayNet / Manga109-s ベンチマーク方針を解説します。">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,144 +31,174 @@
       <p class="guide-toc-title">目次</p>
       <ul>
         <li><a href="#why">1. 文字優先・目視主軸の理由</a></li>
-        <li><a href="#measurements">2. 実測データ</a></li>
-        <li><a href="#history">3. 開発の変遷</a></li>
-        <li><a href="#tradeoffs">4. トレードオフと制限</a></li>
-        <li><a href="#external-bench">5. 外部ベンチマーク</a></li>
+        <li><a href="#measurements">2. 実測データ（v0.2.0 / v0.1.0）</a></li>
+        <li><a href="#whiten-paper">3. 印刷向け紙地白化（v0.2.0）</a></li>
+        <li><a href="#history">4. 開発の変遷</a></li>
+        <li><a href="#tradeoffs">5. トレードオフと制限</a></li>
+        <li><a href="#external-bench">6. 外部ベンチマーク・候補実験</a></li>
       </ul>
     </aside>
 
     <article class="guide-article">
       <h1>印刷物品質を純 Rust でどこまで近づけられたか</h1>
-      <p class="guide-lead"><code>doc-restoration</code> v0.1.0 / v0.1.1 の公式モデル（PBI-37c）を、Apple M1 上の純 Rust 推論（<code>tract-onnx = "=0.23.11"</code>）と 1 回限り封印解除 <code>test</code> 評価（<code>--unseal-test</code>）で実測した記録です。良い点だけでなく、極端な劣化での限界もそのまま載せています。</p>
+      <p class="guide-lead"><code>doc-restoration</code> <strong>v0.2.0</strong>（既定 <code>BackgroundPolicy::WhitenPaper</code> による図版保護つき印刷向け紙地白化）と、引き続き利用する公式 <code>v0.1.0</code> モデル（<code>manifest.json</code> 未変更・PBI-37c）を、Apple M1 上の純 Rust 推論（<code>tract-onnx = "=0.23.11"</code>）で実測した記録です。良い点だけでなく、速度・メモリ増分や未昇格候補 <code>v0.2.0-rc</code> の限界もそのまま載せています。</p>
 
       <div class="perf-metrics-grid" role="list" aria-label="主要な実測指標">
         <div class="perf-metric" role="listitem">
-          <p class="perf-metric-value">0.92<span>秒/頁</span></p>
-          <p class="perf-metric-label"><code>2x-t128</code>（<code>full-page</code>）A4 150 DPI 中央値。Apple M1 CPU・純 Rust</p>
+          <p class="perf-metric-value">0.98<span>秒/頁</span></p>
+          <p class="perf-metric-label"><code>2x-t128</code>（<code>full-page</code>・紙地白化 ON）A4 150 DPI 中央値。Apple M1 CPU</p>
         </div>
         <div class="perf-metric" role="listitem">
-          <p class="perf-metric-value">2.83<span>秒/頁</span></p>
-          <p class="perf-metric-label"><code>1x-aux</code>（<code>full-page</code>）A4 150 DPI 中央値。片面 3 秒目安以内</p>
+          <p class="perf-metric-value">3.04<span>秒/頁</span></p>
+          <p class="perf-metric-label"><code>1x-aux</code>（<code>full-page</code>・紙地白化 ON）A4 150 DPI 中央値。OFF 時は 2.83 秒</p>
         </div>
         <div class="perf-metric" role="listitem">
-          <p class="perf-metric-value">1.0000</p>
-          <p class="perf-metric-label"><code>--unseal-test</code> の <code>jpeg-rotate</code>（10 頁）で全 4 ニューラル構成が H3 退行 0 件</p>
+          <p class="perf-metric-value">+0.0770</p>
+          <p class="perf-metric-label">合成 <code>val</code>（<code>v0.1.0-2x-tf</code>）での紙地白化による SSIM 改善（<code>0.8630 -&gt; 0.9400</code>）</p>
         </div>
         <div class="perf-metric" role="listitem">
           <p class="perf-metric-value">567<span>KB</span></p>
-          <p class="perf-metric-label"><code>2x</code> ONNX モデルサイズ（<code>MIT OR Apache-2.0</code>、tarball 外・SHA-256 検証）</p>
+          <p class="perf-metric-label">公式 <code>v0.1.0</code> <code>2x</code> ONNX モデル（<code>MIT OR Apache-2.0</code>、tarball 外・SHA-256 検証）</p>
         </div>
       </div>
-      <p class="note">計測環境: Apple M1（<code>arm64</code>）、16 GB RAM、<code>rustc 1.100.1</code>、<code>--release</code>、単独プロセス + <code>/usr/bin/time -l</code>（<code>warmup</code> 1 回 + <code>runs=3</code> 中央値）。生データは <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">docs/eval/2026-12-24-v0.1.0-eval-and-bench.md</a> に記録しています。</p>
+      <p class="note">計測環境（<code>v0.2.0</code> A4）: Apple M1（<code>arm64</code>）、16 GB RAM、<code>rustc 1.101.0 (4fe83d837 2026-12-22)</code>、<code>--release</code>、単独プロセス + <code>/usr/bin/time -l</code>（<code>warmup</code> 1 回 + <code>runs=3</code> 中央値）。生データは <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-25-v0.2.0-eval-and-bench.md">docs/eval/2026-12-25-v0.2.0-eval-and-bench.md</a> および <code>v0.1.0</code> 基準記録 <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">docs/eval/2026-12-24-v0.1.0-eval-and-bench.md</a> に保存しています。</p>
 
       <section id="why" class="guide-section">
         <h2>1. なぜ「文字優先・人間目視」にしたのか</h2>
         <p>ラウンド 1（PBI-24）では OCR 指標だけを主ゲートにして試作モデル <code>w24aug</code> を評価した結果、不採用になりました。原点に戻り、入試問題などの薄くぼやっとしたスキャンに対する本来のゴールを<strong>「人間の目で見て本番の印刷物のようにくっきり・はっきりした文字」</strong>へ置き直しました。</p>
         <ul>
           <li><strong>人間目視が主判定、OCR / H3 は自動安全ガード</strong>: 印刷物らしい輪郭・黒の締まり・非破綻を CLI / GUI の比較で判断し、OCR CER・字形忠実度（H3）・保護指標（輝度/色相/彩度差）で誤字や図版劣化を自動検知します。</li>
-          <li><strong>文字優先マスクと 2 つの安全機構</strong>: <code>estimate_halftone_guard</code> が無彩色の濃網掛け・塗り面・写真を除外して黒潰れを防ぎ、<code>clamp_invented_chroma</code> がモノクロ領域の赤褐色・紫の色転びをクランプします。</li>
+          <li><strong>文字優先マスク・紙地白化・2 つの安全機構</strong>: <code>estimate_halftone_guard</code> が無彩色の濃網掛け・塗り面・写真を除外して黒潰れを防ぎ、<code>clamp_invented_chroma</code> がモノクロ領域の色転びをクランプします。さらに <code>v0.2.0</code> では <code>BackgroundPolicy::WhitenPaper</code>（既定 ON）が図版・黄箱・薄灰枠を保護したまま余白と照明ムラを純白 <code>RGB(255, 255, 255)</code> へ正規化します。</li>
           <li><strong>テキスト再描画（捏造）は不採用</strong>: OCR 結果で文字を描き直す方式（パターン④）は誤読が焼き付くリスクがあるため採用せず、画素ベースの 1x / 2x 復元のみを行います。</li>
         </ul>
       </section>
 
       <section id="measurements" class="guide-section">
-        <h2>2. 実測データ</h2>
-        <h3 id="chart-latency">A4 150 DPI 処理時間中央値（ms / 頁、短いほど速い）</h3>
-        <div class="perf-chart" aria-label="A4 150 DPI 処理時間中央値">
+        <h2>2. 実測データ（v0.2.0 A4 ベンチ / v0.1.0 <code>--unseal-test</code>）</h2>
+        <h3 id="chart-latency">A4 150 DPI 処理時間中央値（<code>v0.2.0</code> 既定・紙地白化 ON、ms / 頁）</h3>
+        <div class="perf-chart" aria-label="v0.2.0 A4 150 DPI 処理時間中央値">
           <div class="perf-bar-row">
             <span class="perf-bar-label">classical-2x <small>620x877 -&gt; 1240x1754</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 5.3%"></div></div>
-            <span class="perf-bar-value">157.3 ms</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 8.3%"></div></div>
+            <span class="perf-bar-value">261.3 ms</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">classical-1x <small>1240x1754 -&gt; 1240x1754</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 8.1%"></div></div>
-            <span class="perf-bar-value">243.0 ms</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 13.1%"></div></div>
+            <span class="perf-bar-value">412.7 ms</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">2x-t128 <small>full-page / threads=1</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 30.8%"></div></div>
-            <span class="perf-bar-value">919.2 ms</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 31.1%"></div></div>
+            <span class="perf-bar-value">981.4 ms</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">2x-t128 <small>text-first / threads=1</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 32.5%"></div></div>
-            <span class="perf-bar-value">972.5 ms</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 34.0%"></div></div>
+            <span class="perf-bar-value">1070.8 ms</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">2x-t256 <small>text-first / GUI 互換</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 34.3%"></div></div>
-            <span class="perf-bar-value">1025.8 ms</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 34.9%"></div></div>
+            <span class="perf-bar-value">1099.1 ms</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">1x-aux <small>full-page / threads=1</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 94.8%"></div></div>
-            <span class="perf-bar-value">2833.9 ms</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 96.4%"></div></div>
+            <span class="perf-bar-value">3036.3 ms</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">1x-aux <small>text-first / threads=1</small></span>
             <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 100%"></div></div>
-            <span class="perf-bar-value">2988.5 ms</span>
+            <span class="perf-bar-value">3150.9 ms</span>
           </div>
         </div>
 
-        <h3 id="chart-rss">最大常駐メモリ（max RSS、低いほど省メモリ）</h3>
-        <div class="perf-chart" aria-label="最大常駐メモリ">
+        <h3 id="chart-rss">最大常駐メモリ（<code>v0.2.0</code> 既定・紙地白化 ON、max RSS）</h3>
+        <div class="perf-chart" aria-label="v0.2.0 最大常駐メモリ">
           <div class="perf-bar-row">
             <span class="perf-bar-label">classical-2x <small>text-first</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 37.4%"></div></div>
-            <span class="perf-bar-value">98.2 MB</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 36.7%"></div></div>
+            <span class="perf-bar-value">115.0 MB</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">classical-1x <small>text-first</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 37.9%"></div></div>
-            <span class="perf-bar-value">99.6 MB</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill" style="--w: 58.6%"></div></div>
+            <span class="perf-bar-value">183.3 MB</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">2x-t128 <small>full-page / text-first</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 69.3%"></div></div>
-            <span class="perf-bar-value">175-182 MB</span>
-          </div>
-          <div class="perf-bar-row">
-            <span class="perf-bar-label">1x-aux <small>full-page / text-first</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 94.0%"></div></div>
-            <span class="perf-bar-value">245-247 MB</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 64.1%"></div></div>
+            <span class="perf-bar-value">195-201 MB</span>
           </div>
           <div class="perf-bar-row">
             <span class="perf-bar-label">2x-t256 <small>text-first / tile=256</small></span>
-            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 100%"></div></div>
-            <span class="perf-bar-value">262.4 MB</span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-2x" style="--w: 87.9%"></div></div>
+            <span class="perf-bar-value">275.3 MB</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">1x-aux <small>full-page / text-first</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-1x" style="--w: 100%"></div></div>
+            <span class="perf-bar-value">311-313 MB</span>
           </div>
         </div>
-        <p class="note">バーの長さは各グラフ内の最大値に対する割合です。単頁タイル推論は現在呼び出しスレッド上で逐次実行されるため、<code>threads=0</code> と <code>threads=1</code> はほぼ同等です（<code>threads</code> は <code>restore_batch</code> の頁間並列度を制御）。</p>
+        <p class="note">バーの長さは各グラフ内の最大値に対する割合です。<code>v0.1.0</code>（<code>KeepOriginal</code> / <code>--no-whiten-bg</code>、<code>rustc 1.100.1</code>）比では、紙地白化（<code>PaperAnalysis</code> の照明平面・保護マスク計算）が加わるぶん <code>2x-t128 fp</code> が <code>919.2 ms / 175.5 MB -&gt; 981.4 ms / 195.3 MB</code>、<code>1x-aux fp</code> が <code>2833.9 ms / 246.1 MB -&gt; 3036.3 ms / 313.0 MB</code> になります。<code>1x</code> 入力（<code>1240x1754</code>）は <code>2x</code> 入力（<code>620x877</code>）の 4 倍画素を扱うため、追加 RSS も大きめに出ます。単頁タイル推論は現在呼び出しスレッド上で逐次実行されるため、<code>threads</code> は <code>restore_batch</code> の頁間並列度を制御します。</p>
 
-        <h3>1 回限り封印解除 <code>test</code> 評価（<code>--unseal-test</code>、20 頁）</h3>
-        <p>学習・選定中ずっと封印していた <code>test</code> 分割（軽劣化 <code>jpeg-rotate</code> 10 頁 + 極端二重劣化 <code>second-order-full</code> 10 頁）を <code>pdfukei 0.9.9</code>（<code>orono-tiny</code>）と多フォントテンプレート照合 H3 で 1 回だけ評価しました。</p>
-        <div class="table-scroll">
+        <h3 id="table-unseal-title">1 回限り封印解除 <code>test</code> 評価（<code>v0.1.0</code> 凍結モデル・<code>--unseal-test</code>、20 頁）</h3>
+        <p><code>v0.2.0</code> でも公式 ONNX モデル自体は <code>v0.1.0</code> のままです。以下は学習・選定中ずっと封印していた <code>test</code> 分割（軽劣化 <code>jpeg-rotate</code> 10 頁 + 極端二重劣化 <code>second-order-full</code> 10 頁）を <code>pdfukei 0.9.9</code>（<code>orono-tiny</code>）と多フォントテンプレート照合 H3 で 1 回だけ評価した基準記録（<code>KeepOriginal</code>）です。</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="table-unseal-title">
           <table class="num-table">
             <thead>
-              <tr><th>方式</th><th>macro CER</th><th><code>jpeg-rotate</code> CER</th><th>macro counter</th><th>macro diacritic</th><th><code>jpeg-rotate</code> H3</th><th><code>sf</code> 反転/1000</th></tr>
+              <tr><th scope="col">方式</th><th scope="col">macro CER</th><th scope="col"><code>jpeg-rotate</code> CER</th><th scope="col">macro counter</th><th scope="col">macro diacritic</th><th scope="col"><code>jpeg-rotate</code> H3</th><th scope="col"><code>sf</code> 反転/1000</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>identity</code></td><td>0.4297</td><td>0.0767</td><td>0.7000</td><td>0.5046</td><td>1.0000</td><td>0.00</td></tr>
-              <tr><td><code>classical-1x</code></td><td>0.3865</td><td>0.0779</td><td>0.7500</td><td>0.4479</td><td>1.0000 (reg 0)</td><td>17.78</td></tr>
-              <tr><td><code>classical-2x</code></td><td>0.3807</td><td>0.0791</td><td>0.7250</td><td>0.3416</td><td>0.9972 (reg 2)</td><td>9.58</td></tr>
-              <tr><td><code>onnx-1x-aux-fp</code></td><td>0.3970</td><td><strong>0.0756</strong></td><td>0.8250</td><td>0.7094</td><td><strong>1.0000</strong> (reg 0)</td><td>87.55</td></tr>
-              <tr><td><code>onnx-1x-aux-tf</code></td><td>0.3935</td><td>0.0802</td><td>0.8250</td><td><strong>0.7214</strong></td><td><strong>1.0000</strong> (reg 0)</td><td>86.18</td></tr>
-              <tr><td><code>onnx-2x-fp</code></td><td>0.4075</td><td>0.0884</td><td><strong>0.8500</strong></td><td>0.5381</td><td><strong>1.0000</strong> (reg 0)</td><td>68.40</td></tr>
-              <tr><td><code>onnx-2x-tf</code></td><td>0.4052</td><td>0.0814</td><td><strong>0.8500</strong></td><td>0.5442</td><td><strong>1.0000</strong> (reg 0)</td><td>69.77</td></tr>
-              <tr><td><code>oracle-clean</code></td><td>0.0723</td><td>0.0698</td><td>0.8571</td><td>0.9462</td><td>1.0000</td><td>0.00</td></tr>
+              <tr><th scope="row"><code>identity</code></th><td>0.4297</td><td>0.0767</td><td>0.7000</td><td>0.5046</td><td>1.0000</td><td>0.00</td></tr>
+              <tr><th scope="row"><code>classical-1x</code></th><td>0.3865</td><td>0.0779</td><td>0.7500</td><td>0.4479</td><td>1.0000 (reg 0)</td><td>17.78</td></tr>
+              <tr><th scope="row"><code>classical-2x</code></th><td>0.3807</td><td>0.0791</td><td>0.7250</td><td>0.3416</td><td>0.9972 (reg 2)</td><td>9.58</td></tr>
+              <tr><th scope="row"><code>onnx-1x-aux-fp</code></th><td>0.3970</td><td><strong>0.0756</strong></td><td>0.8250</td><td>0.7094</td><td><strong>1.0000</strong> (reg 0)</td><td>87.55</td></tr>
+              <tr><th scope="row"><code>onnx-1x-aux-tf</code></th><td>0.3935</td><td>0.0802</td><td>0.8250</td><td><strong>0.7214</strong></td><td><strong>1.0000</strong> (reg 0)</td><td>86.18</td></tr>
+              <tr><th scope="row"><code>onnx-2x-fp</code></th><td>0.4075</td><td>0.0884</td><td><strong>0.8500</strong></td><td>0.5381</td><td><strong>1.0000</strong> (reg 0)</td><td>68.40</td></tr>
+              <tr><th scope="row"><code>onnx-2x-tf</code></th><td>0.4052</td><td>0.0814</td><td><strong>0.8500</strong></td><td>0.5442</td><td><strong>1.0000</strong> (reg 0)</td><td>69.77</td></tr>
+              <tr><th scope="row"><code>oracle-clean</code></th><td>0.0723</td><td>0.0698</td><td>0.8571</td><td>0.9462</td><td>1.0000</td><td>0.00</td></tr>
             </tbody>
           </table>
         </div>
         <div class="callout">
-          <strong>合成 <code>val</code> 20 頁（PBI-37c）参考値:</strong> <code>onnx-2x-fp</code> が macro CER <strong>0.1307</strong>（<code>classical-2x</code> 0.1530 / <code>classical-1x</code> 0.2049）、<code>onnx-1x-aux-fp</code> が <code>diacritic</code> <strong>0.8291</strong> / PSNR <strong>26.03 dB</strong>、<code>onnx-2x-tf</code> が色相差 <strong>1.46 deg</strong>（最小）を記録しています。
+          <strong>合成 <code>val</code> 20 頁（PBI-37c・<code>KeepOriginal</code>）参考値:</strong> <code>onnx-2x-fp</code> が macro CER <strong>0.1307</strong>（<code>classical-2x</code> 0.1530 / <code>classical-1x</code> 0.2049）、<code>onnx-1x-aux-fp</code> が <code>diacritic</code> <strong>0.8291</strong> / PSNR <strong>26.03 dB</strong>、<code>onnx-2x-tf</code> が色相差 <strong>1.46 deg</strong>（最小）を記録しています。
+        </div>
+      </section>
+
+      <section id="whiten-paper" class="guide-section">
+        <h2>3. 図版保護つき印刷向け紙地白化（<code>v0.2.0</code>）</h2>
+        <p>プリンタ印刷時に余白へ薄い灰色のトナーが乗る問題と、<code>text-first</code> 時の文字周囲の白いハローを解消するため、<code>v0.2.0</code> では <code>BackgroundPolicy::WhitenPaper</code>（既定 ON）を導入しました。粗グリッドの 2D 照明平面フィッティング・外れ値除外・モルフォロジー閉処理で余白や照明ムラを純白 <code>RGB(255, 255, 255)</code> へ正規化しつつ、カラー写真・黄箱・薄灰枠・濃網掛けを保護します（<code>full-page</code> でも <code>snap_near_white_paper</code> を適用）。CLI では <code>--no-whiten-bg</code>、GUI では「紙地白化（印刷）」チェックボックスでオフにできます。</p>
+
+        <h3 id="table-whiten-title"><code>KeepOriginal -&gt; WhitenPaper</code> 定量比較（同一セッション release CLI）</h3>
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="table-whiten-title">
+          <table class="num-table">
+            <thead>
+              <tr><th scope="col">データセット / 方式</th><th scope="col">PSNR (dB)</th><th scope="col">SSIM</th><th scope="col">文字 PSNR</th><th scope="col">インク MAE</th><th scope="col">背景 MAE</th><th scope="col">保護 PSNR</th><th scope="col">人工彩色</th><th scope="col">時間中央値</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">PubLayNet <code>v0.1.0-2x-fp</code></th><td>15.09 -&gt; 15.23</td><td>0.6519 -&gt; 0.6709</td><td>12.57 -&gt; 12.54</td><td>73.33 -&gt; 73.91</td><td>19.23 -&gt; 19.17</td><td>17.03 -&gt; 17.09</td><td>0.00 -&gt; 0.00</td><td>256.8 -&gt; 276.3 ms</td></tr>
+              <tr><th scope="row">PubLayNet <code>v0.1.0-2x-tf</code></th><td>15.07 -&gt; 15.24</td><td>0.6549 -&gt; 0.6779</td><td>12.57 -&gt; 12.54</td><td>73.33 -&gt; 73.91</td><td>19.28 -&gt; 19.17</td><td>17.06 -&gt; 17.12</td><td>0.02 -&gt; 0.00</td><td>280.5 -&gt; 301.6 ms</td></tr>
+              <tr><th scope="row">PubLayNet <code>v0.2.0-rc-2x-fp</code>*</th><td>17.76 -&gt; 17.76</td><td>0.7557 -&gt; 0.7619</td><td>15.42 -&gt; 15.36</td><td>52.44 -&gt; 53.01</td><td>14.66 -&gt; 14.64</td><td>18.13 -&gt; 18.06</td><td>0.00 -&gt; 0.00</td><td>254.5 -&gt; 276.2 ms</td></tr>
+              <tr><th scope="row">PubLayNet <code>v0.2.0-rc-2x-tf</code>*</th><td>17.54 -&gt; 17.76</td><td>0.7447 -&gt; 0.7619</td><td>15.41 -&gt; 15.36</td><td>52.44 -&gt; 53.01</td><td>14.73 -&gt; 14.64</td><td>18.08 -&gt; 18.11</td><td>0.02 -&gt; 0.00</td><td>281.5 -&gt; 302.4 ms</td></tr>
+              <tr><th scope="row">合成 <code>val</code> <code>v0.1.0-2x-fp</code></th><td>24.84 -&gt; 24.59</td><td>0.8948 -&gt; 0.9366</td><td>16.12 -&gt; 16.08</td><td>48.26 -&gt; 48.52</td><td>12.73 -&gt; 12.67</td><td>27.00 -&gt; 26.25</td><td>0.11 -&gt; 0.11</td><td>314.5 -&gt; 341.6 ms</td></tr>
+              <tr><th scope="row">合成 <code>val</code> <code>v0.1.0-2x-tf</code></th><td>22.63 -&gt; <strong>24.38</strong></td><td>0.8630 -&gt; <strong>0.9400</strong></td><td>16.11 -&gt; 16.08</td><td>48.27 -&gt; 48.53</td><td>12.76 -&gt; 12.68</td><td>25.88 -&gt; 25.54</td><td>3.91 -&gt; <strong>0.28</strong></td><td>336.9 -&gt; 367.8 ms</td></tr>
+              <tr><th scope="row">合成 <code>val</code> <code>v0.2.0-rc-2x-fp</code>*</th><td>24.68 -&gt; 24.58</td><td>0.9286 -&gt; 0.9492</td><td>16.43 -&gt; 16.39</td><td>47.90 -&gt; 48.16</td><td>12.12 -&gt; 12.06</td><td>25.50 -&gt; 25.08</td><td>0.10 -&gt; 0.10</td><td>312.7 -&gt; 341.6 ms</td></tr>
+              <tr><th scope="row">合成 <code>val</code> <code>v0.2.0-rc-2x-tf</code>*</th><td>22.63 -&gt; <strong>24.48</strong></td><td>0.8765 -&gt; <strong>0.9490</strong></td><td>16.43 -&gt; 16.38</td><td>47.90 -&gt; 48.16</td><td>12.14 -&gt; 12.07</td><td>25.31 -&gt; 25.23</td><td>3.91 -&gt; <strong>0.28</strong></td><td>337.4 -&gt; 370.8 ms</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">* <code>v0.2.0-rc-2x</code> は未昇格の実験モデル（公式 <code>manifest.json</code> 外）です。いずれも 20 頁評価（PubLayNet は <code>seed=20261224</code>、合成 <code>val</code> は PBI-37 分割）。</p>
+
+        <div class="callout">
+          <strong>目視・図版保護確認:</strong> 合成 <code>val</code> の <code>text-first</code> では、紙地ノイズ除去により PSNR が <strong>+1.75 dB</strong>（<code>v0.1.0</code>）/ <strong>+1.85 dB</strong>（<code>v0.2.0-rc</code>）、SSIM が <strong>+0.0770 / +0.0725</strong>、人工彩色 MAE が <strong>3.91 -&gt; 0.28</strong> と大幅に改善しました。<code>halftone-map</code> の余白・表セルは <code>tf</code> で <strong>255.0（100.0%）</strong>、<code>fp</code> で <strong>254.9-255.0（95.8-100.0%）</strong>。<code>val-0001</code> では紙地 <code>255.0（100.0%）</code> を保ちつつ薄灰箱（<code>mean=232.0</code>, <code>pure255=0.0%</code>）・黄箱（<code>mean=232.5</code>, <code>pure255=0.0%</code>）を完全保護し、<code>val-0003</code> / <code>val-0008</code> のカラー写真も白飛び <code>0.0%</code> でした。再生成した <a href="demo.html">ブラウザ比較デモ</a> の WebP 18 件は総量 <code>3044.5 KiB -&gt; 2515.8 KiB</code>（<strong>-528.7 KiB</strong>）へ軽量化しています。
         </div>
       </section>
 
       <section id="history" class="guide-section">
-        <h2>3. 開発の変遷</h2>
+        <h2>4. 開発の変遷</h2>
         <ol class="perf-timeline">
           <li class="perf-version">
             <h3>ラウンド 1 / PBI-24（<code>w24aug</code> 不採用）</h3>
@@ -194,57 +224,88 @@
             <h3><code>v0.1.0</code> / <code>v0.1.1</code>（crates.io 公開・<code>make release</code> 自動化）</h3>
             <p>公式モデルマニフェスト API（SHA-256 / semver / パストラバーサル検証）を整備して crates.io 公開を完了し、<code>make release</code> による一発リリースとホームパス混入 CI ガードを導入しました。</p>
           </li>
+          <li class="perf-version">
+            <h3>PBI-31 / PBI-32・PBI-38（領域経路検証・実スキャン/外部ベンチ基盤）</h3>
+            <p>合成 <code>val</code> 20 頁の 3 経路比較（PBI-31）で <code>full_page</code>（<code>26.03 dB / 0.9088 / 786.2 ms</code>）が <code>region_limited</code>（<code>21.32 dB / 0.6463 / 979.0 ms</code>）および 90 度回転 <code>vertical_rotated</code>（<code>21.29 dB / 0.6461 / 983.9 ms</code>）を上回ったため回転経路を不採用に決定。権利クリーン実スキャン手順（PBI-32、実印刷 N/A）と PubLayNet / Manga109-s ハーネス（PBI-38）を整備しました。</p>
+          </li>
+          <li class="perf-version">
+            <h3><code>v0.2.0</code>（図版保護つき印刷向け紙地白化・デモ更新・CI 高速化）</h3>
+            <p><code>BackgroundPolicy::WhitenPaper</code>（既定 ON、CLI <code>--no-whiten-bg</code>、GUI チェックボックス）を実装し、<code>site/assets/demo/</code> の WebP 18 件を再生成。dev ビルドの <code>opt-level = 2</code>（WKWebView スモーク 90 秒タイムアウト -&gt; 15.5 秒）とドキュメント/サイト PR の CI パスフィルタ（PR #25）、未昇格の <code>v0.2.0-rc</code> マルチスケール 2x 候補実験（PR #27）を揃え、公式 <code>v0.1.0</code> モデル互換のクレートリリースとして公開しました。</p>
+          </li>
         </ol>
       </section>
 
       <section id="tradeoffs" class="guide-section">
-        <h2>4. トレードオフと正直な制限</h2>
+        <h2>5. トレードオフと正直な制限</h2>
         <ul>
-          <li><strong><code>full-page</code> vs <code>text-first</code></strong>: 強い照明ムラ・紙地影ごと白く整えたい場合は <code>1x-aux</code> + <code>full-page</code>、写真・濃網掛け・カラー図版が混在する頁では <code>text-first</code> を推奨します。</li>
-          <li><strong><code>2x-t128</code> vs <code>2x-t256</code></strong>: 同じ学習重みです。CLI / ライブラリは省メモリ・高速な <code>t128</code>（182 MB）、GUI 互換 <code>tile_size=256</code> が必要な場合のみ <code>t256</code>（262 MB）を使います。</li>
+          <li><strong><code>WhitenPaper</code> vs <code>KeepOriginal</code>（<code>--no-whiten-bg</code>）</strong>: 印刷向け紙地白化は余白のトナー汚れと <code>text-first</code> の白抜けハローを大きく改善する一方、A4 150 DPI あたり処理時間 <code>+62〜202 ms</code>・RSS <code>+13〜84 MB</code> が増えます（<code>1x</code> 入力の方が増加大）。また <code>halftone-map</code> の <code>text-first</code> 拡大では「図A」島の外周にごく薄い灰色の縁が残る場合があり（<code>full-page</code> では縁なし）、<code>val-0004</code> のような強い裏写り模倣領域は斑状になることがあります。原紙の風合いをそのまま保ちたい場合は <code>--no-whiten-bg</code> を選んでください。</li>
+          <li><strong><code>full-page</code> vs <code>text-first</code></strong>: 強い照明ムラ・紙地影を均一に整え、島の縁も残したくない場合は <code>1x-aux</code> / <code>2x</code> の <code>full-page</code>（<code>v0.2.0</code> では余白の純白化も適用）、写真・濃網掛け・カラー図版が混在する頁では <code>text-first</code> を推奨します。</li>
+          <li><strong><code>2x-t128</code> vs <code>2x-t256</code></strong>: 同じ学習重みです。CLI / ライブラリは省メモリ・高速な <code>t128</code>（<code>v0.2.0</code>: 195-201 MB）、GUI 互換 <code>tile_size=256</code> が必要な場合のみ <code>t256</code>（275 MB）を使います。</li>
           <li><strong>極端な二重劣化での H3 退行</strong>: <code>second-order-full</code>（<code>identity</code> CER 0.7827）のような極端な潰れでは、ニューラル側が 48〜50 セルを修復する一方で <code>。-&gt;、</code> を中心に 50〜64 セルの退行が出ます。重要文書では必ず目視確認を行ってください。</li>
           <li><strong>学習書体の範囲</strong>: 合成データは OFL-1.1 の明朝・ゴシック 2 書体中心です。手書き文字・装飾書体・英語学術紙面・漫画スクリーントーンは未チューニングのため、次節の外部ベンチマークで素の挙動を測ります。</li>
         </ul>
       </section>
 
       <section id="external-bench" class="guide-section">
-        <h2>5. 外部ベンチマーク（PubLayNet + Manga109-s）</h2>
+        <h2>6. 外部ベンチマーク（PubLayNet + Manga109-s）と候補実験</h2>
         <p>試験問題・文書超解像の評価で知られる代表的なデータセットを整理したうえで、本リポジトリでは <strong>PubLayNet</strong> と <strong>Manga109-s</strong> を「未チューニングのゼロショット外部ベンチマーク」として継続追跡します。</p>
-        <div class="table-scroll">
+        <div class="table-scroll" tabindex="0" role="region" aria-label="代表的な文書超解像データセット比較">
           <table>
             <thead>
-              <tr><th>データセット</th><th>主な評価観点</th><th>権利・商用条件</th><th>本プロジェクトの位置づけ</th></tr>
+              <tr><th scope="col">データセット</th><th scope="col">主な評価観点</th><th scope="col">権利・商用条件</th><th scope="col">本プロジェクトの位置づけ</th></tr>
             </thead>
             <tbody>
-              <tr><td><strong>TextZoom</strong></td><td>英字シーンテキスト 2x SR・OCR 認識率</td><td>研究用配布</td><td>参考（英語看板中心のため今回は見送り）</td></tr>
-              <tr><td><strong>ICDAR 系</strong></td><td>シーン文字検出・認識・低画質文字</td><td>タスク別に個別規約</td><td>参考（単一文書頁の構成と差が大きい）</td></tr>
-              <tr><td><strong>DocVQA</strong></td><td>文書理解 QA 精度（OCR 下流）</td><td>利用規約確認要</td><td>参考（VQA 評価が主で画質指標とは別軸）</td></tr>
-              <tr><td><strong>PubLayNet</strong></td><td>英語学術 PDF の段組・表・図版保護</td><td><code>CDLA-Permissive-1.0</code> + PMC OA（商用可）</td><td><strong>採用（ゼロショット・未チューニング基準）</strong></td></tr>
-              <tr><td><strong>Manga109 / Manga109-s</strong></td><td>日本語縦書き・ルビ・濃網掛け・線画保護</td><td>Manga109 は学術非商用限定。<strong>Manga109-s</strong> は商用 R&amp;D 可（要申請・非再配布・掲載 20% 未満）</td><td><strong>Manga109-s を採用（ゼロショット・未チューニング基準）</strong></td></tr>
+              <tr><th scope="row"><strong>TextZoom</strong></th><td>英字シーンテキスト 2x SR・OCR 認識率</td><td>研究用配布</td><td>参考（英語看板中心のため今回は見送り）</td></tr>
+              <tr><th scope="row"><strong>ICDAR 系</strong></th><td>シーン文字検出・認識・低画質文字</td><td>タスク別に個別規約</td><td>参考（単一文書頁の構成と差が大きい）</td></tr>
+              <tr><th scope="row"><strong>DocVQA</strong></th><td>文書理解 QA 精度（OCR 下流）</td><td>利用規約確認要</td><td>参考（VQA 評価が主で画質指標とは別軸）</td></tr>
+              <tr><th scope="row"><strong>PubLayNet</strong></th><td>英語学術 PDF の段組・表・図版保護</td><td><code>CDLA-Permissive-1.0</code> + PMC OA（商用可）</td><td><strong>採用（ゼロショット・未チューニング基準）</strong></td></tr>
+              <tr><th scope="row"><strong>Manga109 / Manga109-s</strong></th><td>日本語縦書き・ルビ・濃網掛け・線画保護</td><td>Manga109 は学術非商用限定。<strong>Manga109-s</strong> は商用 R&amp;D 可（要申請・非再配布・掲載 20% 未満）</td><td><strong>Manga109-s を採用（ゼロショット・未チューニング基準）</strong></td></tr>
             </tbody>
           </table>
         </div>
-        <h3>PubLayNet <code>validation</code> 20 頁ゼロショット実測（<code>v0.1.0</code> 凍結モデル）</h3>
+        <h3 id="table-publaynet-v010-title">PubLayNet <code>validation</code> 20 頁ゼロショット実測（<code>v0.1.0</code> 凍結モデル・<code>KeepOriginal</code>）</h3>
         <p>学習・選定に一切使っていない英語学術 PDF（<code>jordanparker6/publaynet</code> <code>validation</code>、<code>offset=0</code> / <code>stride=5</code>、全頁 <code>612x792</code> px、文字ボックス 240・保護ボックス 24）に決定論的劣化（<code>seed=20261224</code>）を与えて計測しました。外部画像は Git 管理下・本サイトへ一切同梱していません。</p>
-        <div class="table-scroll">
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="table-publaynet-v010-title">
           <table class="num-table">
             <thead>
-              <tr><th>方式</th><th>PSNR</th><th>SSIM</th><th>文字 PSNR</th><th>インク MAE</th><th>背景 MAE</th><th>保護 PSNR</th><th>保護輝度差</th><th>人工彩色</th><th>時間中央値</th></tr>
+              <tr><th scope="col">方式</th><th scope="col">PSNR</th><th scope="col">SSIM</th><th scope="col">文字 PSNR</th><th scope="col">インク MAE</th><th scope="col">背景 MAE</th><th scope="col">保護 PSNR</th><th scope="col">保護輝度差</th><th scope="col">人工彩色</th><th scope="col">時間中央値</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>identity</code></td><td>19.80</td><td>0.7682</td><td>18.36</td><td>43.95</td><td>22.47</td><td>20.17</td><td>0.0399</td><td>0.15</td><td>0.0 ms</td></tr>
-              <tr><td><code>classical-1x</code></td><td>17.62</td><td>0.8040</td><td>15.44</td><td>67.48</td><td>16.28</td><td>19.17</td><td>0.0503</td><td>0.11</td><td>301.4 ms</td></tr>
-              <tr><td><code>classical-2x</code></td><td>16.50</td><td>0.7587</td><td>14.40</td><td><strong>34.48</strong></td><td>23.89</td><td>16.93</td><td>0.0453</td><td>0.10</td><td>109.5 ms</td></tr>
-              <tr><td><code>onnx-1x-aux-fp</code></td><td>19.44</td><td><strong>0.8139</strong></td><td>16.95</td><td>47.51</td><td><strong>10.68</strong></td><td><strong>20.87</strong></td><td><strong>0.0152</strong></td><td>0.01</td><td>2690.1 ms</td></tr>
-              <tr><td><code>onnx-1x-aux-tf</code></td><td>18.99</td><td>0.7839</td><td>16.95</td><td>47.51</td><td>10.88</td><td>20.56</td><td>0.0240</td><td>0.04</td><td>3157.7 ms</td></tr>
-              <tr><td><code>onnx-2x-fp</code></td><td>15.09</td><td>0.6519</td><td>12.57</td><td>73.33</td><td>19.23</td><td>17.03</td><td>0.0219</td><td><strong>0.00</strong></td><td>740.7 ms</td></tr>
-              <tr><td><code>onnx-2x-tf</code></td><td>15.07</td><td>0.6549</td><td>12.57</td><td>73.33</td><td>19.28</td><td>17.06</td><td>0.0230</td><td>0.02</td><td>640.6 ms</td></tr>
+              <tr><th scope="row"><code>identity</code></th><td>19.80</td><td>0.7682</td><td>18.36</td><td>43.95</td><td>22.47</td><td>20.17</td><td>0.0399</td><td>0.15</td><td>0.0 ms</td></tr>
+              <tr><th scope="row"><code>classical-1x</code></th><td>17.62</td><td>0.8040</td><td>15.44</td><td>67.48</td><td>16.28</td><td>19.17</td><td>0.0503</td><td>0.11</td><td>301.4 ms</td></tr>
+              <tr><th scope="row"><code>classical-2x</code></th><td>16.50</td><td>0.7587</td><td>14.40</td><td><strong>34.48</strong></td><td>23.89</td><td>16.93</td><td>0.0453</td><td>0.10</td><td>109.5 ms</td></tr>
+              <tr><th scope="row"><code>onnx-1x-aux-fp</code></th><td>19.44</td><td><strong>0.8139</strong></td><td>16.95</td><td>47.51</td><td><strong>10.68</strong></td><td><strong>20.87</strong></td><td><strong>0.0152</strong></td><td>0.01</td><td>2690.1 ms</td></tr>
+              <tr><th scope="row"><code>onnx-1x-aux-tf</code></th><td>18.99</td><td>0.7839</td><td>16.95</td><td>47.51</td><td>10.88</td><td>20.56</td><td>0.0240</td><td>0.04</td><td>3157.7 ms</td></tr>
+              <tr><th scope="row"><code>onnx-2x-fp</code></th><td>15.09</td><td>0.6519</td><td>12.57</td><td>73.33</td><td>19.23</td><td>17.03</td><td>0.0219</td><td><strong>0.00</strong></td><td>740.7 ms</td></tr>
+              <tr><th scope="row"><code>onnx-2x-tf</code></th><td>15.07</td><td>0.6549</td><td>12.57</td><td>73.33</td><td>19.28</td><td>17.06</td><td>0.0230</td><td>0.02</td><td>640.6 ms</td></tr>
             </tbody>
           </table>
         </div>
         <div class="callout" id="external-bench-status">
           <strong>実測から分かったこと（PBI-38）:</strong> ドメイン外の英語学術 PDF でも <code>onnx-1x-aux-fp</code> は SSIM <strong>0.8139</strong>・背景 MAE <strong>10.68</strong>（<code>identity</code> 比で半減以上）・保護 PSNR <strong>20.87 dB</strong>・保護輝度差 <strong>0.0152</strong> と最良で、人工彩色 MAE も <strong>0.01</strong>（<code>2x-fp</code> は <strong>0.00</strong>）に抑えました。一方、<code>612x792</code> を 2x 縮小した <code>306x396</code> LR では英字本文が数画素高になるため、日本語中心学習の <code>onnx-2x-*</code> は PSNR 15 dB 台・インク MAE 73.33 と明確なドメインギャップが出ます。詳細は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-external-zero-shot-publaynet-v0.1.0.md">PubLayNet ゼロショット評価レポート</a> を参照してください。
         </div>
+
+        <h3 id="table-v020rc-title"><code>v0.2.0-rc</code> マルチスケール 2x 候補の比較（未昇格・実験）</h3>
+        <p>上のドメインギャップ縮小を狙い、SIL OFL-1.1 フォントで 9〜16 px の英日混在学術文・表罫線パッチを合成する <code>small_text_augment</code>（確率 0.30、<code>seed=20261225</code>、<code>steps=3200</code>）を加えて再学習した候補モデルです。公式 <code>manifest.json</code> には<strong>未昇格</strong>で、同一セッション・<code>KeepOriginal</code> 条件で比較しました。</p>
+        <div class="table-scroll" tabindex="0" role="region" aria-labelledby="table-v020rc-title">
+          <table class="num-table">
+            <thead>
+              <tr><th scope="col">方式</th><th scope="col">PSNR</th><th scope="col">SSIM</th><th scope="col">文字 PSNR</th><th scope="col">インク MAE</th><th scope="col">背景 MAE</th><th scope="col">保護 PSNR</th><th scope="col">保護輝度差</th><th scope="col">人工彩色</th><th scope="col">時間中央値</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row"><code>identity</code></th><td>19.80</td><td>0.7682</td><td>18.36</td><td>43.95</td><td>22.47</td><td>20.17</td><td>0.0399</td><td>0.15</td><td>0.0 ms</td></tr>
+              <tr><th scope="row"><code>classical-2x</code></th><td>16.50</td><td>0.7587</td><td>14.40</td><td>34.48</td><td>23.89</td><td>16.93</td><td>0.0453</td><td>0.10</td><td>60.6 ms</td></tr>
+              <tr><th scope="row"><code>v0.1.0-2x-fp</code></th><td>15.09</td><td>0.6519</td><td>12.57</td><td>73.33</td><td>19.23</td><td>17.03</td><td>0.0219</td><td>0.00</td><td>261.8 ms</td></tr>
+              <tr><th scope="row"><code>v0.1.0-2x-tf</code></th><td>15.07</td><td>0.6549</td><td>12.57</td><td>73.33</td><td>19.28</td><td>17.06</td><td>0.0230</td><td>0.02</td><td>280.9 ms</td></tr>
+              <tr><th scope="row"><code>v0.2.0-rc-2x-fp</code>*</th><td><strong>17.76</strong></td><td><strong>0.7557</strong></td><td><strong>15.42</strong></td><td><strong>52.44</strong></td><td><strong>14.66</strong></td><td><strong>18.13</strong></td><td><strong>0.0174</strong></td><td><strong>0.00</strong></td><td>260.4 ms</td></tr>
+              <tr><th scope="row"><code>v0.2.0-rc-2x-tf</code>*</th><td>17.54</td><td>0.7447</td><td>15.41</td><td>52.44</td><td>14.73</td><td>18.08</td><td>0.0206</td><td>0.02</td><td>281.1 ms</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout warn">
+          <strong>未昇格の理由（トレードオフ）:</strong> <code>v0.2.0-rc-2x-fp</code> は推論速度を維持したまま <code>v0.1.0</code> 比で PubLayNet PSNR <strong>+2.67 dB</strong>・SSIM <strong>+0.1038</strong>・インク MAE <strong>-20.89</strong>・背景 MAE <strong>-4.57</strong> と大きく改善しました。しかし、全体 PSNR（<code>17.76</code>）はまだ <code>identity</code>（<code>19.80 dB</code>）未満で、合成 <code>val</code> の保護領域 PSNR が <code>-1.50 dB</code>（<code>fp</code>）/ <code>-0.57 dB</code>（<code>tf</code>）低下し、拡大表示で網掛けの粒状感もやや柔らかくなります。そのため <code>v0.2.0</code> では昇格を見送り、公式モデルは <code>v0.1.0</code> のまま維持しています。詳細は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md">v0.2.0-rc 評価レポート</a> を参照してください。
+        </div>
+
         <h3>Manga109-s ローカル評価コマンド（承認取得後）</h3>
         <pre><code>PYTHONPATH=research/doc-restoration uv run --no-project --with numpy --with pillow \
   python -m docres.cli external-bench eval-manga109s \
@@ -256,7 +317,8 @@
         <p class="note"><code>Manga109</code>（学術非商用限定）は不使用です。<code>hal-utokyo/Manga109-s</code> の個別承認・展開後にのみ <code>--ack-manga109s-license</code> 付きで実行でき、巻あたり抽出頁数は自動的に 20% 未満へ制限されます。</p>
         <div class="cta-row">
           <a class="btn" href="demo.html">ブラウザ比較デモを試す</a>
-          <a class="btn-secondary" href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">生の評価レポートを見る</a>
+          <a class="btn-secondary" href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-25-v0.2.0-eval-and-bench.md">v0.2.0 評価レポート</a>
+          <a class="btn-secondary" href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-24-v0.1.0-eval-and-bench.md">v0.1.0 基準レポート</a>
         </div>
       </section>
     </article>
