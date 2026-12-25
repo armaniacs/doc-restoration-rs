@@ -6,7 +6,7 @@
 ## 優先度
 - ラウンド 2 拡張 / 外部ベンチ（PBI-25 公開後の継続品質観測）
 - RICE 目安: 4.00（Reach=8 / Impact=2.0 / Confidence=0.75 / Effort=3.0）
-- 設計書: [2026-12-24-external-benchmark-publaynet-manga109s-design.md](../docs/superpowers/specs/2026-12-24-external-benchmark-publaynet-manga109s-design.md)
+- 設計書: [2026-12-24-external-benchmark-publaynet-manga109s-design.md](../../docs/superpowers/specs/2026-12-24-external-benchmark-publaynet-manga109s-design.md)
 
 ## ビジネス価値
 - 合成 2 書体で学習したモデルの強みと限界を、権利クリーンな外部公開ベンチマークで客観的に可視化する。

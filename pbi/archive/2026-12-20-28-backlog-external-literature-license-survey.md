@@ -6,7 +6,7 @@
 ## 優先度
 - 研究ラウンド内順位: 0 / 全体（PBI-21 と並行可。PBI-29・30・31・33 の前提）
 - RICE 目安: 7.20（Reach=8 / Impact=2.0 / Confidence=0.90 / Effort=2.0）
-- 根拠: AGENTS.md の制約 4「事実と推測を混ぜない」に従い、調査メモの主張を検証済み・二次情報のみ・未確認に区分する。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、調査メモは [日本語文字超解像とRust実装調査](../docs/research/日本語文字超解像とRust実装調査.md)。
+- 根拠: AGENTS.md の制約 4「事実と推測を混ぜない」に従い、調査メモの主張を検証済み・二次情報のみ・未確認に区分する。台帳は [研究ラウンド台帳](../2026-12-20-00-backlog-license-clean-document-restoration-research.md)、調査メモは [日本語文字超解像とRust実装調査](../../docs/research/日本語文字超解像とRust実装調査.md)。
 
 ## ビジネス価値
 - 採用してはいけない資産（権利不明の重み・データ）を早期に除外できる
@@ -82,7 +82,7 @@ G. 軽量文書復元: 1〜5M パラメータ級で同一解像度の文書デ�
 
 ## 完了結果（2026-12-20）
 
-- 調査レポート: [外部文献・ライセンス調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md)
+- 調査レポート: [外部文献・ライセンス調査レポート](../../docs/research/2026-12-20-external-literature-license-survey.md)
 - 調査メモに注記を追加し、未検証の主張を一次情報で裏取りしたうえで、PBI-21・22・29・30・31・33 の受け入れ基準・実装前提へ反映すべき点をレポート §K（反映メモ）に記録した。
 - 主な実務上の帰結: IPAex は IPA フォントライセンス v1.0 のため OFL と分離して台帳化、YomiToku は CC BY-NC-SA 4.0 かつ競合モデル利用禁止のため評価器から除外、NDLOCR-Lite は CC BY 4.0＋DINOv3 License を遵守、`tract-onnx` は既定の純 Rust 推論だがビルド時に `cc` で SIMD カーネルをコンパイルする点を制約記述へ反映。
 - 研究計画・研究ラウンド台帳・PBI 台帳を同期済み。製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）は未変更。

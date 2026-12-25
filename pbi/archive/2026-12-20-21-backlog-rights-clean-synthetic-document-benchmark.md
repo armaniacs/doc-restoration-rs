@@ -6,7 +6,7 @@
 ## 優先度
 - 研究ラウンド内順位: 1 / 6（PBI-21〜27 の基盤。PBI-22〜27 の前提）
 - RICE 目安: 4.53（Reach=8 / Impact=2.0 / Confidence=0.85 / Effort=3.0）
-- 根拠: PBI-16 の Phase 1 ゲート結果（[レポート](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-16-learned-document-restoration-phase1-gate-results.md)）を受け、製品実装ではなく、独立 Rust ライブラリ公開と `pdfukei` 統合を主成果とする研究開発トラックを開始する。まず権利クリーンなデータ基盤がないと、以後の学習・評価・公開が成立しない。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
+- 根拠: PBI-16 の Phase 1 ゲート結果（[レポート](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-16-learned-document-restoration-phase1-gate-results.md)）を受け、製品実装ではなく、独立 Rust ライブラリ公開と `pdfukei` 統合を主成果とする研究開発トラックを開始する。まず権利クリーンなデータ基盤がないと、以後の学習・評価・公開が成立しない。台帳は [研究ラウンド台帳](../2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 
 ## ビジネス価値
 - 評価・研究開発で使う日本語文書ページを、外部の権利不明データなしに無限かつ決定論的に生成できる
@@ -36,28 +36,28 @@ Scenario: 生成データとライセンス台帳を監査し、外部の過去�
 ```
 
 ## 受け入れ基準
-- [ ] **研究用隔離と既存制約**:
+- [x] **研究用隔離と既存制約**:
   - 研究コード・仕様・テストは `research/doc-restoration/` 配下に置き、製品の `src/`・`gui/`・`Cargo.toml`・`tests/` を変更しない
   - 研究用 Python 依存（Pillow / NumPy 等）は研究ディレクトリ内の `requirements.txt` 等で管理し、既存 `RUSTC_WRAPPER="" make ci` を壊さない
-- [ ] **決定論的生成器**:
+- [x] **決定論的生成器**:
   - seed・ページ仕様・劣化仕様・フォント指定から、クリーン PNG・劣化 PNG・劣化単ページ PDF（150 DPI 主対象、300 DPI 補助）・正解テキスト・レイアウト JSON・保護領域マスク・生成 manifest を出力する
   - 同一入力の再実行で画像/PDF/JSON の内容が決定的に一致する（可能な限りバイト一致、タイムスタンプ等の非決定的メタデータは出力から除外）
   - ページ寸法・DPI・ぼけ・低解像度倍率・退色・照明・ノイズ・JPEG 品質・回転角などの範囲外を明確なエラーで拒否する
-- [ ] **内容カバレッジ**:
+- [x] **内容カバレッジ**:
   - 横書き本文・縦書き本文・縦横混在・見出し＋段落・表/図版キャプション・ルビ・濁点/半濁点・句読点・数字・色文字を含むページテンプレート
   - 画数の多い漢字・カウンタ文字（「口」「田」「日」等）・ダクテン・句読点・小書き仮名のトポロジー評価用に既知矩形または文字メタデータを出力する
   - 写真風テクスチャ・淡灰図版・高輝度黄色図版・赤文字・暖色紙/白紙の薄い裏写りを既知保護領域としてメタデータ化する
   - 劣化はガウスぼけ、軽い運動ぼけ、低解像度化＋拡大、退色/低コントラスト、照明ムラ、ガウスノイズ、JPEG 圧縮、軽い回転/傾きを組み合わせ、劣化ファミリ名を持つ
-- [ ] **ライセンス・プライバシー**:
+- [x] **ライセンス・プライバシー**:
   - 外部の過去問 PDF・抽出画像・問題文・個人情報・権利不明フォント/画像を一切入力・同梱しない
   - フォントは OFL 等の再配布可能フォントを固定 URL・SHA-256 付きで指定し、ライセンス表記を manifest と `licenses/` に記録する。フォント本体をコミットする場合はライセンス全文を同梱する
-  - 候補は未改変の OFL 1.1 フォント（Noto Sans/Serif JP、BIZ UDPGothic/UDPMincho、M PLUS、Klee One）。取得元の `OFL.txt` をそのまま同梱し、改変・サブセット再配布をしない（Noto Sans JP の Google Fonts 版は Reserved Font Name `Source` あり）。IPAex は OFL ではなく IPA フォントライセンス v1.0 のため、使う場合は台帳に別条項として記録し、未改変・契約写し添付を守る。合成データ生成には OFL を優先する。生成画像にはフォントのライセンスを継承させず、フォント本体と生成データのライセンスを分離する（根拠: [調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md) §D。法的助言ではない）
+  - 候補は未改変の OFL 1.1 フォント（Noto Sans/Serif JP、BIZ UDPGothic/UDPMincho、M PLUS、Klee One）。取得元の `OFL.txt` をそのまま同梱し、改変・サブセット再配布をしない（Noto Sans JP の Google Fonts 版は Reserved Font Name `Source` あり）。IPAex は OFL ではなく IPA フォントライセンス v1.0 のため、使う場合は台帳に別条項として記録し、未改変・契約写し添付を守る。合成データ生成には OFL を優先する。生成画像にはフォントのライセンスを継承させず、フォント本体と生成データのライセンスを分離する（根拠: [調査レポート](../../docs/research/2026-12-20-external-literature-license-survey.md) §D。法的助言ではない）
   - 二次劣化・sinc などの拡張劣化は [PBI-29](2026-12-20-29-backlog-second-order-degradation-sinc.md) で追加する（本 PBI の schema はフィールド追加で拡張できる形にしておく）
   - 生成器・スクリプト・生成データのライセンスを明記し（例: リポジトリ Apache-2.0 と整合、データは Apache-2.0 または CC BY 4.0）、外部画像・権利不明データを検出する監査テストを用意する
-- [ ] **再現性・分割**:
+- [x] **再現性・分割**:
   - train / val / test の生成仕様と件数を文書化し、seed・テンプレート・劣化ファミリの一覧から分割が決定論的に再現できる。test の生成シード/条件は学習・閾値調整に使わない運用を README に明記する
   - manifest に git commit（または生成器バージョン）、Python/ライブラリ版、フォント SHA-256、各ファイル SHA-256、劣化パラメータを記録する
-- [ ] **ドキュメント・テスト**:
+- [x] **ドキュメント・テスト**:
   - `research/doc-restoration/README.md` にセットアップ、フォント取得（明示コマンド）、生成例、出力 schema、ライセンス、再現コマンドを記載する
   - 生成器のユニットテストと小さなフィクスチャ生成の統合/E2E テストがパスし、`RUSTC_WRAPPER="" make ci` も緑である
 
@@ -123,9 +123,9 @@ ls scripts scripts/tests
 - **研究依存と CI**: 研究用 Python 依存を製品 CI に混ぜない。重い生成処理を `make ci` に追加せず、小さなテストと明示的な研究コマンドに分ける。
 
 ## Definition of Done
-- [ ] 生成器が決定論的に動作し、同一 seed の出力一致・パラメータ検証・manifest/schema のテストがパスする
-- [ ] 横書き/縦書き/混在、ルビ、濁点/句読点、保護領域、複数劣化ファミリを含む生成とメタデータ出力が実装されている
-- [ ] ライセンス台帳・フォント SHA-256・外部データ非混入の監査が実装され、テストで検証されている
-- [ ] `research/doc-restoration/README.md` にセットアップ・生成例・再現手順・ライセンス・制限が記載されている
-- [ ] `RUSTC_WRAPPER="" make ci` が全緑で、製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）を変更していない
-- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳と [PBI-22](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) の着手可否を更新している
+- [x] 生成器が決定論的に動作し、同一 seed の出力一致・パラメータ検証・manifest/schema のテストがパスする
+- [x] 横書き/縦書き/混在、ルビ、濁点/句読点、保護領域、複数劣化ファミリを含む生成とメタデータ出力が実装されている
+- [x] ライセンス台帳・フォント SHA-256・外部データ非混入の監査が実装され、テストで検証されている
+- [x] `research/doc-restoration/README.md` にセットアップ・生成例・再現手順・ライセンス・制限が記載されている
+- [x] `RUSTC_WRAPPER="" make ci` が全緑で、製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）を変更していない
+- [x] 結果メモを `pbi/` に記録し、研究ラウンド台帳と [PBI-22](2026-12-20-22-backlog-document-restoration-evaluation-harness.md) の着手可否を更新している

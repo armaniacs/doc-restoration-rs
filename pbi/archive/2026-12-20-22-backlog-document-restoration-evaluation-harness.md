@@ -6,7 +6,7 @@
 ## 優先度
 - 研究ラウンド内順位: 2 / 6（PBI-21 の生成仕様に依存）
 - RICE 目安: 4.27（Reach=8 / Impact=2.0 / Confidence=0.80 / Effort=3.0）
-- 根拠: PBI-21 の正解・保護マスク・劣化メタデータを実際に評価値へ変換し、PBI-15 古典ベースラインの数値と PBI-23 モデル評価の共通土台を作る。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
+- 根拠: PBI-21 の正解・保護マスク・劣化メタデータを実際に評価値へ変換し、PBI-15 古典ベースラインの数値と PBI-23 モデル評価の共通土台を作る。台帳は [研究ラウンド台帳](../2026-12-20-00-backlog-license-clean-document-restoration-research.md)、計画は [研究計画書](../../docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)。
 
 ## ビジネス価値
 - どの手法・劣化ファミリでも同じ指標定義・同じ OCR 設定・同じ集計方法で比較でき、評価結果・成果物の数値が再現可能になる
@@ -36,27 +36,27 @@ Scenario: 指標の定義を既知の小サンプルで検証し、劣化・誤�
 ```
 
 ## 受け入れ基準
-- [ ] **評価ハーネス本体（研究ディレクトリ）**:
+- [x] **評価ハーネス本体（研究ディレクトリ）**:
   - `research/doc-restoration/` に評価スクリプト（例: `evaluate.py`）と指標モジュール・設定・README・テストを追加し、製品コード `src/`・`gui/`・`Cargo.toml`・`tests/` は変更しない
   - 入力: PBI-21 のデータセット/マニフェストと評価対象（identity、補間ベース、PBI-15 `--enhance-text` 複数 strength、将来の学習モデル出力）を受け取り、JSON と Markdown サマリーを出力する
   - 出力: ページ別・劣化ファミリ別・全体マクロ平均の指標、件数、失敗サンプル一覧、設定、OCR エンジン/モデル/バージョン、実行環境、生成器/データ SHA-256 を含める
-- [ ] **指標定義（研究計画 6.2 を実装）**:
+- [x] **指標定義（研究計画 6.2 を実装）**:
   - **CER/WER**: 既存 `scripts/benchmark-ocr-release.py` の `compute_cer` と同等の空白正規化・Unicode 文字単位 CER を基本に、WER と正解/出力の空文字・非有限値の扱いを明記する。OCR は固定設定（既定 `orono-tiny`、必要なら `pp-ocrv6` を追加）で実行し、`--dry-run --format json` の既存契約を利用する
-  - **評価 OCR の追加候補**: 既定 `orono-tiny` に加え、NDLOCR-Lite（CC BY 4.0。同梱モデル使用時は DINOv3 License も遵守）、PaddleOCR（Apache-2.0。使用モデルカードのライセンスを確認）、Tesseract（Apache-2.0）を任意の評価器として研究ハーネス側のみに接続できる設計にする。**YomiToku は CC BY-NC-SA 4.0 かつ競合 OCR モデルの評価・ベンチマークを禁じるため使わない**（根拠: [調査レポート](../docs/research/2026-12-20-external-literature-license-survey.md) §E, §I）。評価器の重みはクレートや成果物に同梱しない。評価器ごとの結果を別列で出力し、単一 OCR による偏りを見えるようにする
+  - **評価 OCR の追加候補**: 既定 `orono-tiny` に加え、NDLOCR-Lite（CC BY 4.0。同梱モデル使用時は DINOv3 License も遵守）、PaddleOCR（Apache-2.0。使用モデルカードのライセンスを確認）、Tesseract（Apache-2.0）を任意の評価器として研究ハーネス側のみに接続できる設計にする。**YomiToku は CC BY-NC-SA 4.0 かつ競合 OCR モデルの評価・ベンチマークを禁じるため使わない**（根拠: [調査レポート](../../docs/research/2026-12-20-external-literature-license-survey.md) §E, §I）。評価器の重みはクレートや成果物に同梱しない。評価器ごとの結果を別列で出力し、単一 OCR による偏りを見えるようにする
   - **CER の事前登録**: NFKC 正規化の有無、空白・改行・記号の扱い、長音・小書き仮名・異体字の扱い、分母（正解長か max 長か）、集計（micro / ページ平均 / 中央値）、行対応を README に固定し、既存 `compute_cer` との差を小サンプルで確認する。NDLOCR-Lite 公式の文字 F 値や PaddleOCR の accuracy を CER と混同しない。Zenn 等の二次記事の数値は根拠にしない
   - **字形トポロジー**: 生成メタデータの既知文字/領域に対して、カウンタ保持（「口」「田」「日」等）、ダクテン/句読点/小書き仮名の有無、連結成分・ストローク密度変化の評価を実装し、クリーン GT との比較手順を文書化する
   - **ハルシネーション率**: OCR 出力と正解の文字アライメントから挿入・置換等を集計し、正解 1000 文字あたり・誤り行率として定義する。定義と集計コードを明記する
   - **保護指標**: 生成メタデータの保護マスク（写真風・淡灰図版・高輝度黄色・赤文字・暖色紙/白紙の裏写り）に対する平均輝度/色相/彩度変化を実装する。PBI-15/既存図版保護と比較可能な単位・しきい値を記録する
   - **補助画像指標**: PSNR/SSIM は補助として出力し、単独で優劣を判定しないことを README に明記する
   - **計算コスト**: `--release` バイナリのページ処理時間（中央値・設定回数）とピーク RSS を記録する。研究モデルの推論速度を測る共通インターフェース（外部コマンドまたはハーネス）を用意する
-- [ ] **ベースライン計測**:
+- [x] **ベースライン計測**（ラウンド 1 終了・enhance-text ベースラインのみ未実施、結果メモ参照）:
   - 生成済みの小さなフィクスチャと、可能なら本評価用データセットの val 相当で、identity・補間ベース・PBI-15 `--enhance-text`（複数 strength、必要に応じ `--whiten` / `--darken-ink` 併用）を実行し、初期ベースライン表を結果メモに記録する
   - 実行コマンド・使用バイナリのバージョン/SHA-256・OCR 設定・seed・データセット manifest を再現手順として残す
-- [ ] **エラー処理・決定論性**:
+- [x] **エラー処理・決定論性**:
   - 欠落メタデータ、未知の劣化ファミリ、空の正解、非対応画像サイズ、OCR モデル未準備、評価対象の出力欠落を明示エラーにする
   - 同一入力・同一設定のレポート集計値が一致し、浮動小数の丸め/順序を安定させる
   - 画像・モデル重み・OCR の既存契約を変更しない。外部送信・テレメトリを追加しない
-- [ ] **ドキュメント・テスト**:
+- [x] **ドキュメント・テスト**:
   - README に指標の定義・数式/擬似コード、前提、制限、実行例、結果の読み方を記載する
   - 指標単体テスト（既知小サンプル）、ハーネス統合テスト（小フィクスチャ + ダミー評価器 + 必要なら固定 OCR 設定）、失敗系テストがパスし、`RUSTC_WRAPPER="" make ci` も緑である
 
@@ -124,8 +124,8 @@ grep -n "fn to_json\|--enhance-text\|--ocr-min-score" src/ocr/mod.rs src/cli.rs 
 - **製品への依存混入**: 研究コードから製品の Rust/Python モジュールを直接 import せず、CLI と JSON/画像ファイルで連携する。
 
 ## Definition of Done
-- [ ] 評価レポート schema と指標定義（CER/WER、トポロジー、ハルシネーション、保護、性能）が README に文書化されている
-- [ ] identity / 補間 / PBI-15 古典ベースラインを評価できる CLI と指標モジュールが実装され、単体・統合・E2E テストがパスする
-- [ ] 小さな生成フィクスチャで決定論性・エラー処理・性能計測を確認し、ベースライン初期結果を結果メモに記録している
-- [ ] 製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）を変更せず、`RUSTC_WRAPPER="" make ci` が全緑である
-- [ ] 結果メモを `pbi/` に記録し、研究ラウンド台帳と [PBI-23](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) の着手可否を更新している
+- [x] 評価レポート schema と指標定義（CER/WER、トポロジー、ハルシネーション、保護、性能）が README に文書化されている
+- [x] identity / 補間 / PBI-15 古典ベースラインを評価できる CLI と指標モジュールが実装され、単体・統合・E2E テストがパスする
+- [x] 小さな生成フィクスチャで決定論性・エラー処理・性能計測を確認し、ベースライン初期結果を結果メモに記録している（enhance-text ベースラインのみ未実施、結果メモ参照）
+- [x] 製品コード（`src/`・`gui/`・`Cargo.toml`・`tests/`）を変更せず、`RUSTC_WRAPPER="" make ci` が全緑である
+- [x] 結果メモを `pbi/` に記録し、研究ラウンド台帳と [PBI-23](2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) の着手可否を更新している

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dev-profile optimization `[profile.dev.package.doc-restoration] opt-level = 2` in workspace `Cargo.toml` (reducing dev WKWebView smoke runtime from 90s timeout to ~15.5s and speeding up unit/E2E tests 5-8x).
 - CI path filtering (`.github/workflows/ci.yml`) skipping macOS/Windows GUI builds on docs/site/research-only PRs (#25).
 - Research harnesses for PBI-31 (region-limited and 90-degree vertical rotation 3-path comparison; `full_page` won all metrics/speed, rotation rejected) and PBI-32 (rights-clean real-capture protocol/audit/alignment harness; physical print/scan marked N/A) (#26).
+- External zero-shot benchmark harness (PBI-38): PubLayNet `validation` 20-page baseline (`v0.1.0` frozen models) and local `hal-utokyo/Manga109-s` evaluation harness with license-ack and <20%-per-volume guards (#24).
 - Multi-scale 2x candidate training config (`small_text_augment`), unit test, and PubLayNet/synthetic `val` head-to-head evaluation report (`v0.2.0-rc`, weights kept outside Git) (#27).
 
 ### Changed

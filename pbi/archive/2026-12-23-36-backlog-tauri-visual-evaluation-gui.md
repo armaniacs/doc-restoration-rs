@@ -6,7 +6,7 @@
 ## 優先度
 - ラウンド 2 内順位: 3 / 4（PBI-35 完了後。PBI-37 の人間目視評価ループの器になる）
 - RICE 目安: 4.80（Reach=8 / Impact=3.0 / Confidence=0.75 / Effort=3.75）
-- 根拠: `pdfukei` 流の Tauri v2 + ゼロビルド Vanilla HTML/CSS/ES Modules 構成により、Node/npm ビルド複雑性を避けつつ `.app` / `.exe` で直感的な目視比較を実現する。設計書は [2026-12-23-human-centric-text-first-restoration-design.md](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
+- 根拠: `pdfukei` 流の Tauri v2 + ゼロビルド Vanilla HTML/CSS/ES Modules 構成により、Node/npm ビルド複雑性を避けつつ `.app` / `.exe` で直感的な目視比較を実現する。設計書は [2026-12-23-human-centric-text-first-restoration-design.md](../../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
 
 ## ビジネス価値
 - ユーザーがファイルを開き、スライダー分割・並列表示・文字マスクオーバーレイ・物理座標同期ズームで文字のキレと図版保護を即座に判断できる

@@ -359,7 +359,7 @@ PBI-37 の 2 点の課題（句点 `。` の中抜き潰れ、強照明ムラ + 
 
 ### 10.2 1 回限り封印解除 `test` 評価（`--unseal-test`）要約
 
-凍結済み PBI-37c モデルを `/tmp/docres-pbi37/dataset` の封印済み `test` 20 頁（`jpeg-rotate` 10 頁 + `second-order-full` 10 頁）で 1 回限り評価した。詳細表・A4 150 DPI ベンチは [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) に記録。
+凍結済み PBI-37c モデルを `/tmp/docres-pbi37/dataset` の封印済み `test` 20 頁（`jpeg-rotate` 10 頁 + `second-order-full` 10 頁）で 1 回限り評価した。詳細表・A4 150 DPI ベンチは [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) に記録。
 
 - `jpeg-rotate`（10 頁）: 全 4 ニューラル構成で H3 正解率 `1.0000`（退行 0 件、`classical-2x` は 2 件）。`onnx-1x-aux-fp` は CER `0.0756`（`identity` `0.0767`）、`onnx-1x-aux-tf` は `diacritic` `0.9910` / `hue_delta` `1.11 deg` / `SSIM` `0.9914`。
 - `second-order-full`（10 頁、極端二重劣化・`identity` CER `0.7827`）: macro CER は全ニューラル構成で `identity`（`0.4297`）より改善（`0.3935～0.4075`）、macro `counter` は `0.8250～0.8500`（`identity` `0.7000`）、macro `diacritic` は `0.5381～0.7214`（`identity` `0.5046`）。一方、極端劣化での H3 反転は `1x-aux` `63～64` 件 / `2x` `50～51` 件（修正 `48～50` 件、主な退行 `。->、`）であり、公開ドキュメントの制限事項として明示した。

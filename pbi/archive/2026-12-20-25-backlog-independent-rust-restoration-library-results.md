@@ -6,7 +6,7 @@
 
 PBI-37（PBI-37c）がオーナー実スキャン目視 `go` で完了したことを受け、独立リポジトリ `armaniacs/doc-restoration-rs` 内の純 Rust クレート `doc-restoration` v0.1.0 について、**公開準備（`cargo package --locked` / `cargo publish --dry-run --locked` 検証まで）を完了** した。
 
-- 実 `cargo publish`、Git タグ作成、GitHub Release 作成・モデルアセットアップロードはオーナー確認後に手動実行する（[`docs/release-checklist.md`](../docs/release-checklist.md)）。
+- 実 `cargo publish`、Git タグ作成、GitHub Release 作成・モデルアセットアップロードはオーナー確認後に手動実行する（[`docs/release-checklist.md`](../../docs/release-checklist.md)）。
 - 別リポジトリ `pdfukei` の製品コードは変更していない。
 
 ## 成果物
@@ -26,9 +26,9 @@ PBI-37（PBI-37c）がオーナー実スキャン目視 `go` で完了したこ�
    - `crates/doc-restoration/examples/bench_a4.rs`（A4 150 DPI 合成ページ、`/usr/bin/time -l` 単独計測用 `--only`）
    - `crates/doc-restoration/tests/restoration_e2e.rs`: `DOCRES_TEST_MODEL_DIR` 指定時のみ公式 3 モデルを検証・推論する `bdd_opt_in_official_manifest_real_models_e2e` を追加、`--no-default-features` 時の `UnsupportedFeature` 期待値を整合
 4. **ドキュメント・CI**
-   - [`docs/pdfukei-integration.md`](../docs/pdfukei-integration.md)（exact pin `doc-restoration = "=0.1.0"`・モデルストア分離・推奨アダプタ）
-   - [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md)（`val`、`--unseal-test`、A4 150 DPI ベンチ、制限）
-   - [`docs/release-checklist.md`](../docs/release-checklist.md)（オーナー手動公開手順）
+   - [`docs/pdfukei-integration.md`](../../docs/pdfukei-integration.md)（exact pin `doc-restoration = "=0.1.0"`・モデルストア分離・推奨アダプタ）
+   - [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md)（`val`、`--unseal-test`、A4 150 DPI ベンチ、制限）
+   - [`docs/release-checklist.md`](../../docs/release-checklist.md)（オーナー手動公開手順）
    - `README.md`, `CHANGELOG.md`, `SECURITY.md`, `NOTICE` 更新
    - `.github/workflows/ci.yml`: Linux CI に `--no-default-features` テスト、`--examples`、`pdfukei_adapter --demo-classical`、`cargo package -p doc-restoration --list --locked` 監査（モデル重み/評価データ非同梱・法的ファイル/マニフェスト同梱）、`cargo package -p doc-restoration --locked` を追加
 
@@ -59,8 +59,8 @@ PBI-37（PBI-37c）がオーナー実スキャン目視 `go` で完了したこ�
 - **READY（`doc-restoration = "=0.1.0"` crates.io 公開・GitHub Release `v0.1.0` 作成済み）**
 - リポジトリ URL: `https://github.com/armaniacs/doc-restoration-rs`（リポジトリが `PRIVATE` の場合は、匿名 `curl` での Release アセット取得には `PUBLIC` 化が必要）
 - 公開クレート名・exact pin: `doc-restoration = "=0.1.0"`（`pubtime`: `2026-12-23T22:45:20Z`）
-- 参照ドキュメント: [`docs/pdfukei-integration.md`](../docs/pdfukei-integration.md)
-- 公開手順: [`docs/release-checklist.md`](../docs/release-checklist.md)
+- 参照ドキュメント: [`docs/pdfukei-integration.md`](../../docs/pdfukei-integration.md)
+- 公開手順: [`docs/release-checklist.md`](../../docs/release-checklist.md)
 - 注記: 別リポジトリ `pdfukei` 側の `RUSTC_WRAPPER="" make ci` 実行は本リポジトリ作業スコープ外のため未実施（`pdfukei` は変更していない）。
 
 ## `v0.1.0` 公開確認と `make release` 一発化（2026-12-24 追記）

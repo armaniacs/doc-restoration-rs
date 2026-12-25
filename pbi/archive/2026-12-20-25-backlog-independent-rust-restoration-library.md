@@ -1,6 +1,6 @@
 # PBI: 独立 Rust ライブラリ `doc-restoration` の公開仕上げ（crates.io 公開・公式モデルマニフェスト）
 
-> スコープ整理注記（2026-12-23）: [2026-12-23 設計書](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md) に基づき、Cargo Workspace と `crates/doc-restoration` の先行構築（1x/2x 抽象・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX 読込）は **PBI-34** へ分離した。本 PBI（PBI-25）は、**PBI-37 の人間目視主判定と自動安全ガードを通過した公式モデル確定後の crates.io 公開・固定 URL/SHA-256 マニフェスト・ベンチ・`pdfukei` 連携ドキュメント仕上げ**を担当する。
+> スコープ整理注記（2026-12-23）: [2026-12-23 設計書](../../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md) に基づき、Cargo Workspace と `crates/doc-restoration` の先行構築（1x/2x 抽象・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX 読込）は **PBI-34** へ分離した。本 PBI（PBI-25）は、**PBI-37 の人間目視主判定と自動安全ガードを通過した公式モデル確定後の crates.io 公開・固定 URL/SHA-256 マニフェスト・ベンチ・`pdfukei` 連携ドキュメント仕上げ**を担当する。
 
 ## ユーザーストーリー
 Rust 開発者・文書処理アプリのメンテナとして、権利クリーンな日本語文書復元モデルの推論実装を、`pdfukei` に依存しない再利用可能な Rust クレート（`orono-tiny-rs` / `orono-tiny` と同型の独立ライブラリ）として使いたい、なぜならモデル・ライセンス・API・ベンチマークを独立にバージョン管理・公開でき、`pdfukei` を含む任意の Rust アプリが crates.io 経由で薄く利用できるようにしたいから
@@ -8,7 +8,7 @@ Rust 開発者・文書処理アプリのメンテナとして、権利クリー
 ## 優先度
 - ラウンド 2 内順位: 5 / 6（PBI-34 先行構築および PBI-37 の人間目視主判定＋自動安全ガード通過後に実施。完了後 PBI-26 で `pdfukei` が利用する）
 - RICE 目安: 4.55（Reach=7 / Impact=3.0 / Confidence=0.65 / Effort=3.0）
-- 根拠: 本リポジトリ自体を 3 メンバ Workspace とし、`crates/doc-restoration` を `orono-tiny-rs` と同様に独立した公開 Rust クレートとして仕上げる方針へ更新した（先行実装は PBI-34、CLI は PBI-35、GUI は PBI-36、モデル改善は PBI-37）。台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)、現行設計は [2026-12-23 設計書](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
+- 根拠: 本リポジトリ自体を 3 メンバ Workspace とし、`crates/doc-restoration` を `orono-tiny-rs` と同様に独立した公開 Rust クレートとして仕上げる方針へ更新した（先行実装は PBI-34、CLI は PBI-35、GUI は PBI-36、モデル改善は PBI-37）。台帳は [研究ラウンド台帳](../2026-12-20-00-backlog-license-clean-document-restoration-research.md)、現行設計は [2026-12-23 設計書](../../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
 
 ## ビジネス価値
 - 権利クリーンな文書復元モデルと純 Rust 推論を、任意の Rust アプリが利用できる独立クレートとして公開できる（`pdfukei` への密結合や推論ロジックの重複を避ける）
@@ -46,7 +46,7 @@ Scenario: クレートのパッケージ・公開物・ライセンス・純 Rus
   - `pdfukei` 非依存の公開 API（`Restorer`, `ModelManifest`, `ModelEntry`, `ModelSpec`, `RestorationError` 等）を提供し、ローカルディレクトリ/メモリバイト列 + SHA-256 マニフェスト検証、設定、ウォームアップ、1x/2x 復元、`Send + Sync` 複数ページ処理を整備した
   - 入力サイズ上限・非有限値・空入力・不正設定・モデル欠落/破損/サイズ不一致/SHA-256 不一致/パストラバーサル/非互換 semver で panic せず明確なエラーを返す
   - API ドキュメント・doctest・合成画像テストに加え、`DOCRES_TEST_MODEL_DIR` による opt-in 実モデル E2E テストを追加した
-  - 実モデル（PBI-37c 公式 3 本）で 150 DPI A4 相当の `--release` 速度・ピーク RSS を [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) に記録した
+  - 実モデル（PBI-37c 公式 3 本）で 150 DPI A4 相当の `--release` 速度・ピーク RSS を [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](../../docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) に記録した
 - [x] **純 Rust・features・モデル資産**:
   - 既定 feature は純 Rust `tract`（`tract-onnx = "=0.23.11"` + `rayon`）とし、ネイティブランタイム（`ort` 等）は一切含めない
   - 学習済み重み・ONNX はクレート tarball・Git 管理に同梱せず、権利クリアなライセンス（`MIT OR Apache-2.0`）・固定 URL・SHA-256・オフライン利用手順を `crates/doc-restoration/manifest.json` に記録した
@@ -54,8 +54,8 @@ Scenario: クレートのパッケージ・公開物・ライセンス・純 Rus
 - [x] **公開・統合ドキュメント**:
   - [x] `README.md` に特徴、Cargo features、使い方、API 例、モデル取得/ローカルディレクトリ、ライセンス、ベンチマーク、制限を記載した
   - [x] `docs/pdfukei-integration.md` と `examples/pdfukei_adapter.rs` に、`pdfukei` が exact pin 依存（`doc-restoration = "=0.1.0"`）・モデルストア分離・薄いアダプタで利用する手順を示した
-  - `cargo package --list --locked` / `cargo publish --dry-run --locked` 通過後、オーナーによる初回 crates.io publish（`doc-restoration 0.1.0`）・Git タグ `v0.1.0`・GitHub Release `v0.1.0`（モデル 3 本 + `SHA256SUMS.txt`）を完了し、今後の公開は `make release` / `make release-check`（`scripts/release.sh`）で一発化した（[`docs/release-checklist.md`](../docs/release-checklist.md)）
-- [ ] **テスト・CI・結果記録**:
+  - `cargo package --list --locked` / `cargo publish --dry-run --locked` 通過後、オーナーによる初回 crates.io publish（`doc-restoration 0.1.0`）・Git タグ `v0.1.0`・GitHub Release `v0.1.0`（モデル 3 本 + `SHA256SUMS.txt`）を完了し、今後の公開は `make release` / `make release-check`（`scripts/release.sh`）で一発化した（[`docs/release-checklist.md`](../../docs/release-checklist.md)）
+- [x] **テスト・CI・結果記録**:
   - [x] 独立リポジトリの CI に fmt / clippy `-D warnings` / 全テスト / doctest / `--no-default-features` / `--examples` / `cargo package --list --locked` 監査 / `cargo package --locked` を整備した
   - [x] 研究ラウンド台帳と結果メモ（[PBI-25 結果メモ](2026-12-20-25-backlog-independent-rust-restoration-library-results.md)）を更新し、PBI-26 の着手可否を明記した
   - 別リポジトリ `pdfukei` の `RUSTC_WRAPPER="" make ci` 実行は本リポジトリ作業スコープ外のため未実施（`pdfukei` 製品は未変更）

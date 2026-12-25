@@ -6,7 +6,7 @@
 ## 優先度
 - ラウンド 2 内順位: 1 / 4（PBI-35・36・37 および PBI-25 公開仕上げの共通基盤）
 - RICE 目安: 6.40（Reach=8 / Impact=3.0 / Confidence=0.80 / Effort=3.0）
-- 根拠: 原点回帰方針に基づき、CLI/GUI の器を先に立ち上げる最小縦スライス。設計書は [2026-12-23-human-centric-text-first-restoration-design.md](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)、台帳は [研究ラウンド台帳](2026-12-20-00-backlog-license-clean-document-restoration-research.md)。
+- 根拠: 原点回帰方針に基づき、CLI/GUI の器を先に立ち上げる最小縦スライス。設計書は [2026-12-23-human-centric-text-first-restoration-design.md](../../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)、台帳は [研究ラウンド台帳](../2026-12-20-00-backlog-license-clean-document-restoration-research.md)。
 
 ## ビジネス価値
 - モデル重み未配置でも印刷物調古典処理（1x/2x）で即座に復元結果と文字優先マスクを生成でき、CLI/GUI の開発と目視比較を先行できる

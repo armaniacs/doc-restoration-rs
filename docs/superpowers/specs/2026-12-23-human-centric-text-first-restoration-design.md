@@ -5,15 +5,15 @@
 関連文書:
 - ラウンド 1 研究開発計画（履歴）: [2026-12-20-license-clean-document-restoration-research-plan.md](2026-12-20-license-clean-document-restoration-research-plan.md)
 - PBI 台帳: [pbi/README.md](../../../pbi/README.md) / [ラウンド台帳](../../../pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
-- ラウンド 1 本評価結果: [PBI-24 結果メモ](../../../pbi/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md)
+- ラウンド 1 本評価結果: [PBI-24 結果メモ](../../../pbi/archive/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md)
 - 対象 PBI:
-  - [PBI-34 Cargo Workspace と純 Rust コアライブラリ先行構築](../../../pbi/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md)
-  - [PBI-35 純 Rust PDF/JPEG/PNG パイプラインと CLI](../../../pbi/2026-12-23-35-backlog-pure-rust-pdf-image-cli.md)
-  - [PBI-36 Tauri v2 目視評価デスクトップ GUI](../../../pbi/2026-12-23-36-backlog-tauri-visual-evaluation-gui.md)
-  - [PBI-37 印刷物品質・文字優先の 1x/2x モデル再設計・学習・目視評価](../../../pbi/2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md)
-  - [PBI-31 領域限定適用と縦書き経路の検証](../../../pbi/2026-12-20-31-backlog-region-limited-and-vertical-text-path.md)
-  - [PBI-32 権利クリーンな小規模実写評価セット](../../../pbi/2026-12-20-32-backlog-rights-clean-real-capture-eval-set.md)
-  - [PBI-25 独立 Rust ライブラリ公開仕上げ](../../../pbi/2026-12-20-25-backlog-independent-rust-restoration-library.md)
+  - [PBI-34 Cargo Workspace と純 Rust コアライブラリ先行構築](../../../pbi/archive/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib.md)
+  - [PBI-35 純 Rust PDF/JPEG/PNG パイプラインと CLI](../../../pbi/archive/2026-12-23-35-backlog-pure-rust-pdf-image-cli.md)
+  - [PBI-36 Tauri v2 目視評価デスクトップ GUI](../../../pbi/archive/2026-12-23-36-backlog-tauri-visual-evaluation-gui.md)
+  - [PBI-37 印刷物品質・文字優先の 1x/2x モデル再設計・学習・目視評価](../../../pbi/archive/2026-12-23-37-backlog-print-like-1x-2x-text-first-model.md)
+  - [PBI-31 領域限定適用と縦書き経路の検証](../../../pbi/archive/2026-12-20-31-backlog-region-limited-and-vertical-text-path.md)
+  - [PBI-32 権利クリーンな小規模実写評価セット](../../../pbi/archive/2026-12-20-32-backlog-rights-clean-real-capture-eval-set.md)
+  - [PBI-25 独立 Rust ライブラリ公開仕上げ](../../../pbi/archive/2026-12-20-25-backlog-independent-rust-restoration-library.md)
 
 ---
 
