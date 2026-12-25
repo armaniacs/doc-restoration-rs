@@ -56,18 +56,19 @@
     </section>
 
     <section id="results">
-      <h2>公式モデルと実測（v0.1.0 / v0.1.1）</h2>
-      <p>実スキャン目視確認で <code>go</code> 承認された公式 1x/2x ONNX モデル（<code>MIT OR Apache-2.0</code>、GitHub Release <code>v0.1.0</code> 配布）と、Apple M1（16 GB RAM）・<code>--release</code> 純 Rust <code>Restorer</code> での A4 150 DPI 計測値です。</p>
+      <h2>公式モデル（v0.1.0）と v0.2.0 実測</h2>
+      <p>実スキャン目視確認で <code>go</code> 承認された公式 1x/2x ONNX モデル（<code>MIT OR Apache-2.0</code>、GitHub Release <code>v0.1.0</code> 配布・<code>v0.2.0</code> 互換）と、Apple M1（16 GB RAM）・<code>--release</code> 純 Rust <code>Restorer</code>（<code>v0.2.0</code> 既定・紙地白化 ON）での A4 150 DPI 計測値です。</p>
       <div class="table-scroll">
         <table>
           <thead><tr><th>model id</th><th>倍率</th><th>tile</th><th>サイズ</th><th>推奨領域</th><th>A4 150 DPI 中央値</th><th>max RSS</th></tr></thead>
           <tbody>
-            <tr><td><code>text-first-1x-aux-v0.1.0</code></td><td>1x</td><td>256</td><td>725,538 B</td><td><code>full-page</code></td><td>2833.88 ms (<code>fp</code>) / 2988.54 ms (<code>tf</code>)</td><td>246 MB</td></tr>
-            <tr><td><code>text-first-2x-t128-v0.1.0</code></td><td>2x</td><td>128</td><td>567,351 B</td><td><code>text-first</code></td><td>919.17 ms (<code>fp</code>) / 972.49 ms (<code>tf</code>)</td><td>182 MB</td></tr>
-            <tr><td><code>text-first-2x-t256-v0.1.0</code></td><td>2x</td><td>256</td><td>567,379 B</td><td><code>text-first</code></td><td>1025.83 ms (<code>tf</code>)</td><td>262 MB</td></tr>
+            <tr><td><code>text-first-1x-aux-v0.1.0</code></td><td>1x</td><td>256</td><td>725,538 B</td><td><code>full-page</code></td><td>3036.3 ms (<code>fp</code>) / 3150.9 ms (<code>tf</code>)</td><td>313 MB</td></tr>
+            <tr><td><code>text-first-2x-t128-v0.1.0</code></td><td>2x</td><td>128</td><td>567,351 B</td><td><code>text-first</code></td><td>981.4 ms (<code>fp</code>) / 1070.8 ms (<code>tf</code>)</td><td>201 MB</td></tr>
+            <tr><td><code>text-first-2x-t256-v0.1.0</code></td><td>2x</td><td>256</td><td>567,379 B</td><td><code>text-first</code></td><td>1099.1 ms (<code>tf</code>)</td><td>275 MB</td></tr>
           </tbody>
         </table>
       </div>
+      <p class="note"><code>--no-whiten-bg</code>（<code>KeepOriginal</code>）指定時は <code>v0.1.0</code> 基準（<code>1x-aux fp</code> 2833.9 ms / <code>2x-t128 fp</code> 919.2 ms）と同等です。</p>
       <div class="cta-row">
         <a class="btn" href="eval.html">グラフ付き評価・ベンチ記事を読む</a>
         <a class="btn-secondary" href="demo.html">ブラウザで画像を比較する</a>
