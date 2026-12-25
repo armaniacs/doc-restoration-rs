@@ -35,14 +35,14 @@ Scenario: 破損・暗号化・ページ範囲外・画素上限超過のエラ�
 ```
 
 ## 受け入れ基準
-- [ ] 共有層 `doc-restoration-cli` に `InputDocument`（PDF セッションと画像入力の列挙体）が導入され、`open` / `info` / `load_page` を提供する
-- [ ] `InputDocument::open` は PDF を 1 回だけ読み込み・パースし、`info` と複数ページの `load_page` が同じセッションを再利用する。hayro フォールバックもセッション内のキャッシュ済みバイト列を使い、ページごとにファイルを再読込しない
-- [ ] `restore_file`、`compare_file`、GUI の `load_page_cached` がこのセッション利用経路を通る（既存の `inspect_pdf` / `load_pdf_page_image` / `load_page` は互換ラッパとして残し、単発利用の挙動を維持する）
-- [ ] 単一スキャン画像の直接抽出、回転補正、ベクター混在ページの hayro レンダリング、ページ範囲選択、物理寸法維持の出力が従来と同一である
-- [ ] 破損 PDF、暗号化 PDF、ページなし、ページ範囲外、画素上限超過の既存エラー種別・メッセージ方針が変わらない
-- [ ] 複数ページ PDF で PDF パース回数が 1 回であることを観測するテストがある（内部カウンタまたはセッション API のテスト）
-- [ ] GUI の文書セッション保持に上限があり（パス単位の LRU 等）、ファイルを開き続けてもメモリが無制限に増えない
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] 共有層 `doc-restoration-cli` に `InputDocument`（PDF セッションと画像入力の列挙体）が導入され、`open` / `info` / `load_page` を提供する
+- [x] `InputDocument::open` は PDF を 1 回だけ読み込み・パースし、`info` と複数ページの `load_page` が同じセッションを再利用する。hayro フォールバックもセッション内のキャッシュ済みバイト列を使い、ページごとにファイルを再読込しない
+- [x] `restore_file`、`compare_file`、GUI の `load_page_cached` がこのセッション利用経路を通る（既存の `inspect_pdf` / `load_pdf_page_image` / `load_page` は互換ラッパとして残し、単発利用の挙動を維持する）
+- [x] 単一スキャン画像の直接抽出、回転補正、ベクター混在ページの hayro レンダリング、ページ範囲選択、物理寸法維持の出力が従来と同一である
+- [x] 破損 PDF、暗号化 PDF、ページなし、ページ範囲外、画素上限超過の既存エラー種別・メッセージ方針が変わらない
+- [x] 複数ページ PDF で PDF パース回数が 1 回であることを観測するテストがある（内部カウンタまたはセッション API のテスト）
+- [x] GUI の文書セッション保持に上限があり（パス単位の LRU 等）、ファイルを開き続けてもメモリが無制限に増えない
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -104,9 +104,9 @@ rg -n "load_lopdf|load_pdf_page_image|inspect_pdf|render_page_with_hayro|load_pa
 - **`Send + Sync` と並列化**: 将来 `restore_batch` と組み合わせる場合、`PdfSession` を `spawn_blocking` 間で共有する際のロック粒度に注意する。まずは呼び出し元でセッションをシリアライズし、必要以上に内部可変状態を公開しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] 複数ページ PDF で文書パースが 1 回であることをテストで確認している
-- [ ] 既存の PDF 直接抽出・回転・hayro フォールバック・エラー分類・物理寸法出力が一致している
-- [ ] GUI の文書セッションキャッシュに上限があり、メモリが無制限に増えない
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
-- [ ] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] 複数ページ PDF で文書パースが 1 回であることをテストで確認している
+- [x] 既存の PDF 直接抽出・回転・hayro フォールバック・エラー分類・物理寸法出力が一致している
+- [x] GUI の文書セッションキャッシュに上限があり、メモリが無制限に増えない
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している

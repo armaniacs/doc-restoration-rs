@@ -15,9 +15,7 @@ use crate::options::{
     detect_input_format, detect_output_format, parse_page_range, InputFormat, MethodChoice,
     OutputFormat, ProgressEvent, RestoreOptions,
 };
-use crate::pdf::{
-    inspect_pdf, load_pdf_page_image, write_pdf_from_pages, DocumentInfo, PageGeometry, PageInfo,
-};
+use crate::pdf::{write_pdf_from_pages, DocumentInfo, PageGeometry, PageInfo, PdfSession};
 
 /// Output of restoring one page for interactive preview (used by PBI-36 GUI).
 #[derive(Debug, Clone)]
@@ -51,35 +49,117 @@ pub struct CompareSummary {
     pub elapsed_ms: u64,
 }
 
-/// Inspects a PDF, JPEG, or PNG input file.
-pub fn inspect_input(path: &Path) -> Result<DocumentInfo, AppError> {
-    let format = detect_input_format(path)?;
-    match format {
-        InputFormat::Pdf => inspect_pdf(path),
-        InputFormat::Png | InputFormat::Jpeg => {
-            if !path.is_file() {
-                return Err(AppError::InvalidInput(format!(
-                    "file not found: {}",
-                    path.display()
-                )));
+/// An opened PDF/JPEG/PNG input that can be inspected and read page by page
+/// without re-parsing the underlying document for every page.
+pub enum InputDocument {
+    Pdf(Box<PdfSession>),
+    Image {
+        path: PathBuf,
+        format: InputFormat,
+        estimated_bytes: usize,
+    },
+}
+
+impl InputDocument {
+    /// Opens an input file once, validating format and (for PDFs) parsing the document.
+    pub fn open(path: &Path) -> Result<Self, AppError> {
+        let format = detect_input_format(path)?;
+        match format {
+            InputFormat::Pdf => Ok(Self::Pdf(Box::new(PdfSession::open(path)?))),
+            InputFormat::Png | InputFormat::Jpeg => {
+                if !path.is_file() {
+                    return Err(AppError::InvalidInput(format!(
+                        "file not found: {}",
+                        path.display()
+                    )));
+                }
+                let estimated_bytes = fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
+                Ok(Self::Image {
+                    path: path.to_path_buf(),
+                    format,
+                    estimated_bytes,
+                })
             }
-            let (w, h) = image::image_dimensions(path)
-                .map_err(|e| AppError::InvalidInput(format!("failed to read image: {e}")))?;
-            Ok(DocumentInfo {
-                format,
-                page_count: 1,
-                pages: vec![PageInfo {
-                    page_number: 1,
+        }
+    }
+
+    /// Approximate retained size in bytes for cache budgeting.
+    pub fn estimated_bytes(&self) -> usize {
+        match self {
+            Self::Pdf(session) => session.estimated_bytes(),
+            Self::Image {
+                estimated_bytes, ..
+            } => *estimated_bytes,
+        }
+    }
+
+    /// Returns document/page metadata using the opened session.
+    pub fn info(&self) -> Result<DocumentInfo, AppError> {
+        match self {
+            Self::Pdf(session) => session.info(),
+            Self::Image { path, format, .. } => {
+                let (w, h) = image::image_dimensions(path)
+                    .map_err(|e| AppError::InvalidInput(format!("failed to read image: {e}")))?;
+                Ok(DocumentInfo {
+                    format: *format,
+                    page_count: 1,
+                    pages: vec![PageInfo {
+                        page_number: 1,
+                        width_pt: w as f32,
+                        height_pt: h as f32,
+                        rotation_deg: 0,
+                        single_scan_image: true,
+                        embedded_image_size: Some((w, h)),
+                        estimated_dpi: None,
+                    }],
+                })
+            }
+        }
+    }
+
+    /// Loads one 1-based page as RGB `DynamicImage` plus physical geometry.
+    pub fn load_page(
+        &self,
+        page_number: usize,
+        dpi: f32,
+        max_input_pixels: u64,
+    ) -> Result<(DynamicImage, PageGeometry), AppError> {
+        match self {
+            Self::Pdf(session) => session.load_page(page_number, dpi, max_input_pixels),
+            Self::Image { path, .. } => {
+                if page_number != 1 {
+                    return Err(AppError::InvalidInput(format!(
+                        "image input only has page 1, requested {page_number}"
+                    )));
+                }
+                let (w, h) = image::image_dimensions(path)
+                    .map_err(|e| AppError::InvalidInput(format!("failed to read image: {e}")))?;
+                let pixels = u64::from(w) * u64::from(h);
+                if pixels > max_input_pixels {
+                    return Err(doc_restoration::RestorationError::ImageTooLarge {
+                        width: w,
+                        height: h,
+                        pixels,
+                        max_pixels: max_input_pixels,
+                    }
+                    .into());
+                }
+                let img = image::open(path)
+                    .map_err(|e| AppError::InvalidInput(format!("failed to decode image: {e}")))?;
+                let geom = PageGeometry {
                     width_pt: w as f32,
                     height_pt: h as f32,
                     rotation_deg: 0,
-                    single_scan_image: true,
-                    embedded_image_size: Some((w, h)),
-                    estimated_dpi: None,
-                }],
-            })
+                };
+                Ok((img, geom))
+            }
         }
     }
+}
+
+/// Inspects a PDF, JPEG, or PNG input file.
+pub fn inspect_input(path: &Path) -> Result<DocumentInfo, AppError> {
+    InputDocument::open(path)?.info()
 }
 
 /// Loads one 1-based page from PDF, JPEG, or PNG as RGB `DynamicImage` plus geometry.
@@ -89,37 +169,7 @@ pub fn load_page(
     dpi: f32,
     max_input_pixels: u64,
 ) -> Result<(DynamicImage, PageGeometry), AppError> {
-    let format = detect_input_format(path)?;
-    match format {
-        InputFormat::Pdf => load_pdf_page_image(path, page_number, dpi, max_input_pixels),
-        InputFormat::Png | InputFormat::Jpeg => {
-            if page_number != 1 {
-                return Err(AppError::InvalidInput(format!(
-                    "image input only has page 1, requested {page_number}"
-                )));
-            }
-            let (w, h) = image::image_dimensions(path)
-                .map_err(|e| AppError::InvalidInput(format!("failed to read image: {e}")))?;
-            let pixels = u64::from(w) * u64::from(h);
-            if pixels > max_input_pixels {
-                return Err(doc_restoration::RestorationError::ImageTooLarge {
-                    width: w,
-                    height: h,
-                    pixels,
-                    max_pixels: max_input_pixels,
-                }
-                .into());
-            }
-            let img = image::open(path)
-                .map_err(|e| AppError::InvalidInput(format!("failed to decode image: {e}")))?;
-            let geom = PageGeometry {
-                width_pt: w as f32,
-                height_pt: h as f32,
-                rotation_deg: 0,
-            };
-            Ok((img, geom))
-        }
-    }
+    InputDocument::open(path)?.load_page(page_number, dpi, max_input_pixels)
 }
 
 /// Restores an in-memory page image for live GUI preview, optionally returning the text mask.
@@ -157,7 +207,8 @@ where
     let req = opts.to_restore_request()?;
     let input_format = detect_input_format(input)?;
     let output_format = detect_output_format(output)?;
-    let info = inspect_input(input)?;
+    let document = InputDocument::open(input)?;
+    let info = document.info()?;
     let selected_pages = resolve_pages(&opts.pages, info.page_count)?;
 
     if matches!(output_format, OutputFormat::Png | OutputFormat::Jpeg) && selected_pages.len() != 1
@@ -188,7 +239,7 @@ where
             phase: format!("restoring page {page_num}"),
             elapsed_ms: start.elapsed().as_millis() as u64,
         });
-        let (img, geom) = load_page(input, page_num, opts.dpi, opts.max_input_pixels)?;
+        let (img, geom) = document.load_page(page_num, opts.dpi, opts.max_input_pixels)?;
         let res = restorer.restore_image(&img, &req)?;
         if res.fallback_triggered {
             fallback_pages.push(page_num);
@@ -244,7 +295,8 @@ where
         ));
     }
     opts.validate()?;
-    let info = inspect_input(input)?;
+    let document = InputDocument::open(input)?;
+    let info = document.info()?;
     let selected_pages = resolve_pages(&opts.pages, info.page_count)?;
     fs::create_dir_all(output_dir)?;
 
@@ -262,7 +314,7 @@ where
             phase: format!("comparing page {page_num}"),
             elapsed_ms: start.elapsed().as_millis() as u64,
         });
-        let (img, _geom) = load_page(input, page_num, opts.dpi, opts.max_input_pixels)?;
+        let (img, _geom) = document.load_page(page_num, opts.dpi, opts.max_input_pixels)?;
         let mut panels = Vec::with_capacity(methods.len());
         for (label, choice) in methods {
             let req = opts.build_request_for_method(choice);
@@ -385,4 +437,61 @@ fn sanitize_label(label: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pdf::{pdf_session_open_count, reset_pdf_session_open_count};
+    use image::Rgb;
+    use tempfile::tempdir;
+
+    fn write_two_page_pdf(path: &Path) {
+        let geom = PageGeometry {
+            width_pt: 100.0,
+            height_pt: 150.0,
+            rotation_deg: 0,
+        };
+        let page = RgbImage::from_pixel(64, 96, Rgb([90, 90, 90]));
+        write_pdf_from_pages(&[(page.clone(), geom), (page.clone(), geom)], path, 90)
+            .expect("write synthetic pdf");
+    }
+
+    #[test]
+    fn input_document_reuses_session_across_pages() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("two.pdf");
+        write_two_page_pdf(&path);
+
+        reset_pdf_session_open_count();
+        let doc = InputDocument::open(&path).unwrap();
+        let info = doc.info().unwrap();
+        assert_eq!(info.page_count, 2);
+        let (img1, geom1) = doc.load_page(1, 150.0, 25_000_000).unwrap();
+        let (img2, _) = doc.load_page(2, 150.0, 25_000_000).unwrap();
+        assert_eq!((img1.width(), img1.height()), (64, 96));
+        assert_eq!((img2.width(), img2.height()), (64, 96));
+        assert!((geom1.width_pt - 100.0).abs() < 1e-3);
+        assert_eq!(pdf_session_open_count(), 1);
+        assert!(doc.estimated_bytes() > 0);
+    }
+
+    #[test]
+    fn restore_file_opens_pdf_session_once_for_multiple_pages() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("two.pdf");
+        let output = dir.path().join("out.pdf");
+        write_two_page_pdf(&input);
+
+        reset_pdf_session_open_count();
+        let summary = restore_file(&input, &output, &RestoreOptions::default(), None, |_| {})
+            .expect("restore");
+        assert_eq!(summary.processed_pages, 2);
+        assert_eq!(
+            pdf_session_open_count(),
+            1,
+            "restore_file must parse the PDF once for all pages"
+        );
+        assert!(output.exists());
+    }
 }

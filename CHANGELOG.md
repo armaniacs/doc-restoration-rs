@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - GUI preview cache now stores `Arc<RenderedSide>` (image + mask + metadata) instead of encoded PNG data URLs, computes diff overlays directly from `RgbImage` inputs, and enforces byte budgets on both page and preview caches (`gui/src-tauri/src/main.rs`, PBI-41). IPC response JSON shape is unchanged.
+- Shared `doc-restoration-cli` app layer adds `PdfSession` and `InputDocument` (`crates/doc-restoration-cli/src/pdf.rs`, `src/pipeline.rs`, PBI-42): PDFs are parsed once per document, page info/loads reuse the session, and the `hayro` fallback reuses cached file bytes instead of rereading the file per page. GUI caches documents by path with count/byte limits. Existing `inspect_pdf` / `load_pdf_page_image` / `load_page` functions remain compatible wrappers.
 
 ### Breaking Changes
 - `RestorationResult` adds `used_mask`. Callers constructing `RestorationResult` literals must specify it (or consume results via `Restorer`). GUI mask overlay is no longer shown for `FullPage` or `Original` previews because no blend mask was used.

@@ -12,9 +12,9 @@ pub use options::{
 };
 pub use pdf::{
     inspect_pdf, load_pdf_page_image, page_media_boxes, write_pdf_from_pages, DocumentInfo,
-    PageGeometry, PageInfo,
+    PageGeometry, PageInfo, PdfSession,
 };
 pub use pipeline::{
     compare_file, inspect_input, load_page, preview_page, restore_file, save_image_atomic,
-    CompareSummary, PagePreview, RestoreSummary,
+    CompareSummary, InputDocument, PagePreview, RestoreSummary,
 };
