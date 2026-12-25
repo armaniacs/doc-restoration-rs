@@ -1,7 +1,7 @@
 # 外部文献・ライセンス調査レポート（権利クリーンな日本語文書復元・超解像／純 Rust 実装）
 
 - 作成日: 2026-12-20
-- 対象 PBI: [PBI-28](../../pbi/2026-12-20-28-backlog-external-literature-license-survey.md)
+- 対象 PBI: [PBI-28](../../pbi/archive/2026-12-20-28-backlog-external-literature-license-survey.md)
 - 関連: [調査メモ](./日本語文字超解像とRust実装調査.md) / [研究計画書](../superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
 - 調査範囲: A〜G（論文裏取り、Text/Stroke Prior、劣化モデル、データ・フォント、OCR 評価、Rust 推論基盤、軽量文書復元）
 - **全 URL の取得日: 2026-12-20**（以下、特に断りがない限り取得日は全て 2026-12-20）

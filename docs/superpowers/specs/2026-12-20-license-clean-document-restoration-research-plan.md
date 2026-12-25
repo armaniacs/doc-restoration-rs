@@ -10,11 +10,11 @@
 - 外部文献・ライセンス調査（PBI-28・完了）: [外部文献・ライセンス調査レポート](../../research/2026-12-20-external-literature-license-survey.md)
 - 既存の可読化設計: [ぼやけた文字中心スキャン PDF の可読化 設計書](https://github.com/armaniacs/pdfukei/blob/main/docs/superpowers/specs/2026-12-20-blurry-scan-readability-design.md)
 - 対象 PBI:
-  - [PBI-21 権利明確な合成日本語文書ベンチマーク生成器](../../../pbi/2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md)
-  - [PBI-22 文書復元の評価ハーネスと古典ベースライン計測](../../../pbi/2026-12-20-22-backlog-document-restoration-evaluation-harness.md)
-  - [PBI-23 権利クリーン軽量モデルの学習・ONNX/CPU ゲート](../../../pbi/2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md)
-  - [PBI-24 本評価・アブレーション・人手評価・再現成果物](../../../pbi/2026-12-20-24-backlog-document-restoration-full-evaluation.md)
-  - [PBI-25 独立 Rust ライブラリ `doc-restoration` の公開](../../../pbi/2026-12-20-25-backlog-independent-rust-restoration-library.md)
+  - [PBI-21 権利明確な合成日本語文書ベンチマーク生成器](../../../pbi/archive/2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md)
+  - [PBI-22 文書復元の評価ハーネスと古典ベースライン計測](../../../pbi/archive/2026-12-20-22-backlog-document-restoration-evaluation-harness.md)
+  - [PBI-23 権利クリーン軽量モデルの学習・ONNX/CPU ゲート](../../../pbi/archive/2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md)
+  - [PBI-24 本評価・アブレーション・人手評価・再現成果物](../../../pbi/archive/2026-12-20-24-backlog-document-restoration-full-evaluation.md)
+  - [PBI-25 独立 Rust ライブラリ `doc-restoration` の公開](../../../pbi/archive/2026-12-20-25-backlog-independent-rust-restoration-library.md)
   - [PBI-26 `pdfukei` の独立ライブラリ依存・統合](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md)
   - [PBI-27 研究成果の発信（任意・学会発表／技術記事／論文ドラフト、ON HOLD）](../../../pbi/2026-12-20-27-backlog-optional-research-dissemination.md)
 
@@ -80,7 +80,7 @@ PBI-16 の Phase 1 ゲートでは、既存のオープンウェイト文書復�
 ## 4. 既存資産と開始点（フェーズ0確認済み）
 
 - **PBI-16 Phase 1 ゲート結果**（`pbi/2026-12-20-16-learned-document-restoration-phase1-gate-results.md`）: 既存候補のライセンス・学習データ・速度の根拠と no-go 判定。本研究の動機と比較対象の前提。
-- **参考調査メモ**: [日本語文字超解像とRust実装調査.md](../../research/日本語文字超解像とRust実装調査.md)（受領済み調査コメント）。文字優先超解像・文書復元の論文動向、既存 Rust クレート、合成劣化＋OCR CER 評価や推論バックエンドの示唆を今後の調査の出発点として参照する。メモの内容は二次情報を含むため、設計・ライセンス・性能の根拠にするのは [PBI-28](../../../pbi/2026-12-20-28-backlog-external-literature-license-survey.md) で一次情報により検証済みとなった項目のみとする。
+- **参考調査メモ**: [日本語文字超解像とRust実装調査.md](../../research/日本語文字超解像とRust実装調査.md)（受領済み調査コメント）。文字優先超解像・文書復元の論文動向、既存 Rust クレート、合成劣化＋OCR CER 評価や推論バックエンドの示唆を今後の調査の出発点として参照する。メモの内容は二次情報を含むため、設計・ライセンス・性能の根拠にするのは [PBI-28](../../../pbi/archive/2026-12-20-28-backlog-external-literature-license-survey.md) で一次情報により検証済みとなった項目のみとする。
 - **調査メモ由来の追加仮説**: (1) Real-ESRGAN 型の二次劣化と sinc は文字周辺のリンギング抑制に有効（PBI-29）、(2) 認識事前知識・ストローク補助損失は推論コスト不変で字形保持を改善しうる（PBI-30）、(3) 文字領域限定適用と縦書き回転正規化は速度と保護の両立に有効（PBI-31）、(4) 実写の権利クリーン小規模評価で合成評価の汎化を確認できる（PBI-32）、(5) tract 以外の純 Rust 推論実装が代替になりうる（PBI-33、任意）。いずれも検証前の仮説であり、結果は PBI-24 で報告する。
 - **PBI-15**（`src/clean/enhance.rs` ほか）: `--enhance-text` / `--enhance-strength` の決定論的古典ベースライン。研究評価では製品バイナリをそのままベースラインとして呼び出せる。
 - **OCR / sidecar**: `orono-tiny` / `pp-ocrv6` の `--ocr --dry-run --format json`、PBI-20 の `--ocr-sidecar`。CER 計算の既存実装は `scripts/benchmark-ocr-release.py` にあるが、研究用のトポロジー・ハルシネーション・保護指標は未実装。
@@ -148,14 +148,14 @@ PBI-16 の Phase 1 ゲートでは、既存のオープンウェイト文書復�
 
 | フェーズ | PBI | 成果物 | 完了ゲート |
 |---|---|---|---|
-| 1. データ基盤 | [PBI-21](../../../pbi/2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | 合成文書生成器、正解/メタデータ/保護マスク、ライセンス台帳、決定論的テスト、生成仕様 | 同一 seed で完全再現、外部データなし、train/val/test 分離、ライセンス監査テストが緑 |
-| 2. 評価基盤 | [PBI-22](../../../pbi/2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | 指標計算、保護指標、CER/WER 接続、PBI-15/古典ベースライン結果、実行レポート | 指標の小サンプル単体テスト、ベースラインの再現可能な数値、CPU/RSS 計測、CI 非破壊 |
-| 3. モデル実証 | [PBI-23](../../../pbi/2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | 学習・ONNX 化・`tract-onnx` 検証コード、初期モデル、速度/品質/保護の予備結果、go/no-go メモ | 学習は合成 train のみ、ONNX が tract で動作、品質・速度・保護のゲート判定、ライブラリ公開に渡せるモデル仕様 |
-| 4. 本評価 | [PBI-24](../../../pbi/2026-12-20-24-backlog-document-restoration-full-evaluation.md) | test split 本評価、seed ばらつき、アブレーション、保護/人手評価、再現用マニフェスト・結果データ | 事前固定指標で完全な表、再現コマンドで同一結果、研究データ/重みのライセンスと SHA-256 台帳 |
-| 5. ライブラリ公開（主成果） | [PBI-25](../../../pbi/2026-12-20-25-backlog-independent-rust-restoration-library.md) | 独立リポジトリ `doc-restoration-rs` のクレート `doc-restoration`（純 Rust `tract`、独立 API、モデルマニフェスト/取得、テスト/ベンチ、README/LICENSE/CHANGELOG、`docs/pdfukei-integration.md`、`examples/pdfukei_adapter.rs`、パッケージ/公開検証） | PBI-23/24 の go 判定、`pdfukei` 非依存でビルド・テスト・`cargo package`/`publish --dry-run`、ライセンス/SHA-256 台帳、純 Rust 既定・ネイティブランタイム OFF |
+| 1. データ基盤 | [PBI-21](../../../pbi/archive/2026-12-20-21-backlog-rights-clean-synthetic-document-benchmark.md) | 合成文書生成器、正解/メタデータ/保護マスク、ライセンス台帳、決定論的テスト、生成仕様 | 同一 seed で完全再現、外部データなし、train/val/test 分離、ライセンス監査テストが緑 |
+| 2. 評価基盤 | [PBI-22](../../../pbi/archive/2026-12-20-22-backlog-document-restoration-evaluation-harness.md) | 指標計算、保護指標、CER/WER 接続、PBI-15/古典ベースライン結果、実行レポート | 指標の小サンプル単体テスト、ベースラインの再現可能な数値、CPU/RSS 計測、CI 非破壊 |
+| 3. モデル実証 | [PBI-23](../../../pbi/archive/2026-12-20-23-backlog-lightweight-synthetic-restoration-prototype.md) | 学習・ONNX 化・`tract-onnx` 検証コード、初期モデル、速度/品質/保護の予備結果、go/no-go メモ | 学習は合成 train のみ、ONNX が tract で動作、品質・速度・保護のゲート判定、ライブラリ公開に渡せるモデル仕様 |
+| 4. 本評価 | [PBI-24](../../../pbi/archive/2026-12-20-24-backlog-document-restoration-full-evaluation.md) | test split 本評価、seed ばらつき、アブレーション、保護/人手評価、再現用マニフェスト・結果データ | 事前固定指標で完全な表、再現コマンドで同一結果、研究データ/重みのライセンスと SHA-256 台帳 |
+| 5. ライブラリ公開（主成果） | [PBI-25](../../../pbi/archive/2026-12-20-25-backlog-independent-rust-restoration-library.md) | 独立リポジトリ `doc-restoration-rs` のクレート `doc-restoration`（純 Rust `tract`、独立 API、モデルマニフェスト/取得、テスト/ベンチ、README/LICENSE/CHANGELOG、`docs/pdfukei-integration.md`、`examples/pdfukei_adapter.rs`、パッケージ/公開検証） | PBI-23/24 の go 判定、`pdfukei` 非依存でビルド・テスト・`cargo package`/`publish --dry-run`、ライセンス/SHA-256 台帳、純 Rust 既定・ネイティブランタイム OFF |
 | 6. `pdfukei` 統合（主成果・**`pdfukei` 0.10.0 以降**） | [PBI-26](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) | `pdfukei` の exact pin 依存、モデルストア（固定 URL/SHA-256/オフラインキャッシュ/明示ディレクトリ）、共有コアアダプタ、opt-in の CLI/GUI、進捗/エラー、ドキュメント・テスト | 公開済みクレートを利用、未指定時は既存出力 PDF と完全一致、既存 `--enhance-text`/OCR/分割/清書契約不変、純 Rust/ネイティブランタイム禁止ガード維持、`make ci`/`make e2e-app` 全緑。0.9.9 には含めない |
-| 並行調査 | [PBI-28](../../../pbi/2026-12-20-28-backlog-external-literature-license-survey.md) | 外部文献・ライセンスの一次調査レポート（deep-research 委託） | 調査メモの主張が検証区分つきで整理され、採用禁止資産と追加実測が列挙されている |
-| 拡張 | [PBI-29](../../../pbi/2026-12-20-29-backlog-second-order-degradation-sinc.md) / [PBI-30](../../../pbi/2026-12-20-30-backlog-text-prior-stroke-loss-ablation.md) / [PBI-31](../../../pbi/2026-12-20-31-backlog-region-limited-and-vertical-text-path.md) / [PBI-32](../../../pbi/2026-12-20-32-backlog-rights-clean-real-capture-eval-set.md) | 二次劣化と sinc、補助損失アブレーション、領域限定・縦書き経路、権利クリーン実写評価セット | 各 PBI の結果が PBI-24 の報告項目に反映されている（実施した範囲のみ） |
+| 並行調査 | [PBI-28](../../../pbi/archive/2026-12-20-28-backlog-external-literature-license-survey.md) | 外部文献・ライセンスの一次調査レポート（deep-research 委託） | 調査メモの主張が検証区分つきで整理され、採用禁止資産と追加実測が列挙されている |
+| 拡張 | [PBI-29](../../../pbi/archive/2026-12-20-29-backlog-second-order-degradation-sinc.md) / [PBI-30](../../../pbi/archive/2026-12-20-30-backlog-text-prior-stroke-loss-ablation.md) / [PBI-31](../../../pbi/archive/2026-12-20-31-backlog-region-limited-and-vertical-text-path.md) / [PBI-32](../../../pbi/archive/2026-12-20-32-backlog-rights-clean-real-capture-eval-set.md) | 二次劣化と sinc、補助損失アブレーション、領域限定・縦書き経路、権利クリーン実写評価セット | 各 PBI の結果が PBI-24 の報告項目に反映されている（実施した範囲のみ） |
 | 任意（低優先） | [PBI-33](../../../pbi/2026-12-20-33-backlog-inference-backend-comparison-spike.md) | 純 Rust 推論バックエンドの比較 | 既定変更の提案はオーナー確認待ち |
 | 任意（主シーケンス外） | [PBI-27](../../../pbi/2026-12-20-27-backlog-optional-research-dissemination.md) | 学会発表・技術記事・論文ドラフト等（オーナーが価値ある成果と判断し希望した場合のみ） | トリガー条件とオーナー確認。未着手のままでも PBI-21〜26 の完了を妨げない。成果物監査・数値追跡・ライセンス確認を満たす |
 

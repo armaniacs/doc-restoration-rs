@@ -8,7 +8,7 @@
 - **現行設計書**: `docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md`
 - **Workspace 構成（予定）**: `crates/doc-restoration`（公開純 Rust ライブラリ、`pdfukei`/PDF/CLI/GUI 非依存）、`crates/doc-restoration-cli`（共有アプリ層＋CLI）、`gui/src-tauri` + `gui/dist/`（Tauri v2 ゼロビルド GUI）、`research/doc-restoration/`（Python 研究コード隔離）
 - **ラウンド 1 研究開発計画（履歴）**: `docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md`
-- **バックログ**: `pbi/README.md` および `pbi/YYYY-MM-DD-NN-<type>-<slug>.md`。ラウンド台帳は `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md`
+- **バックログ**: `pbi/README.md` および `pbi/YYYY-MM-DD-NN-<type>-<slug>.md`（完了済み PBI と結果メモ `-results.md` のアーカイブ先は `pbi/archive/`）。ラウンド台帳は `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md`
 - **調査メモ**: `docs/research/日本語文字超解像とRust実装調査.md`（今後の調査の参考）
 - **`pdfukei` 側の製品統合**: PBI-26 は [pdfukei リポジトリ](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡する。本リポジトリの公開クレートは `pdfukei` に依存しない。`pdfukei` での利用は **0.10.0 以降**を予定し、0.9.9 では導入しない
 

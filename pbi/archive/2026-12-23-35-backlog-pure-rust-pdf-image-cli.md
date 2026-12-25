@@ -6,7 +6,7 @@
 ## 優先度
 - ラウンド 2 内順位: 2 / 4（PBI-34 完了後。PBI-36 GUI の共有アプリ層を提供）
 - RICE 目安: 5.60（Reach=8 / Impact=3.0 / Confidence=0.70 / Effort=3.0）
-- 根拠: 共有アプリ層 `lib.rs` に PDF/JPEG/PNG 入出力・オプション検証・進捗通知を集約することで、CLI と GUI の重複実装を防ぎ、純 Rust 単体完結の土台を完成させる。設計書は [2026-12-23-human-centric-text-first-restoration-design.md](../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
+- 根拠: 共有アプリ層 `lib.rs` に PDF/JPEG/PNG 入出力・オプション検証・進捗通知を集約することで、CLI と GUI の重複実装を防ぎ、純 Rust 単体完結の土台を完成させる。設計書は [2026-12-23-human-centric-text-first-restoration-design.md](../../docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)。
 
 ## ビジネス価値
 - 手元のスキャン PDF/JPEG/PNG をコマンド 1 つで復元（1x/2x、古典/ONNX、文字優先/全頁一様）し、比較画像を生成できる

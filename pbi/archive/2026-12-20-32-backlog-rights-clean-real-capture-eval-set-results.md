@@ -9,7 +9,7 @@
   - `audit_real_capture_ledger`: スキーマ `docres.real_capture_ledger.v1`、必須項目、権利表明（`rights_attestation`）、パストラバーサル、全ファイルの SHA-256 完全一致を検証。
   - `align_capture_to_gt`: GT 寸法リサイズ + 整数並進探索（`max_shift` 既定 8 px）で位置合わせ。
   - `evaluate_real_capture_set`: 合成 `test` とは別表で `report.json` / `report.md` を出力。
-- 手順書: [research/doc-restoration/docs/real-capture-protocol.md](../research/doc-restoration/docs/real-capture-protocol.md)
+- 手順書: [research/doc-restoration/docs/real-capture-protocol.md](../../research/doc-restoration/docs/real-capture-protocol.md)
 - CLI: `docres real-capture audit|eval` を `research/doc-restoration/docres/cli.py` に配線。
 - オフラインテスト: `research/doc-restoration/tests/test_real_capture.py`（スキーマ・SHA-256 不一致・配置制限・並進位置合わせ・ダミー E2E・CLI 引数パース）を追加し、`make ci`（計 246 テスト）で通過を確認。
 

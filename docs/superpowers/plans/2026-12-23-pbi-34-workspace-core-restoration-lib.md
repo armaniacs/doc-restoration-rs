@@ -25,7 +25,7 @@
 - Create: `crates/doc-restoration/src/lib.rs` ― 公開 API 再エクスポート＋doctest
 - Create: `crates/doc-restoration/tests/pure_rust_guard.rs` ― `Cargo.lock` のネイティブ推論ランタイム非混入と `Cargo.toml` 依存境界の自動ガード
 - Create: `crates/doc-restoration/tests/restoration_e2e.rs` ― PBI-34 全 BDD シナリオ E2E テスト（最小 ONNX opset 17 生成ヘルパ同梱）
-- Create: `pbi/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md` ― 結果メモ
+- Create: `pbi/archive/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md` ― 結果メモ
 - Modify: `pbi/README.md`, `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md` ― PBI-34 完了状態更新
 
 注意: 初回 `cargo test` で crates.io から依存クレートを取得する際のみネットワーク（またはローカル Cargo キャッシュ）が必要になる。取得後はオフラインで完結する。`research/doc-restoration/tract-harness/` は既存研究資産として変更しない。
@@ -2638,7 +2638,7 @@ git commit -m "feat: Restorer 統合 API・バッチ処理・PBI-34 BDD E2E テ�
 ### Task 7: 最終検証ゲート・結果メモ作成・台帳更新
 
 **Files:**
-- Create: `pbi/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md`
+- Create: `pbi/archive/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md`
 - Modify: `pbi/README.md`
 - Modify: `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md`
 
@@ -2655,7 +2655,7 @@ Expected: Python 研究テスト全緑（`OK`）、`scripts/check-docs-charset.p
 
 - [ ] **Step 2: 結果メモを作成し、台帳を更新**
 
-`pbi/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md` に、実行環境（`rustc`/`cargo` バージョン）、実装した公開 API、実測したテスト件数・コマンド結果、`Cargo.lock` 純 Rust ガード確認、未実施事項（実モデル重み接続・CLI/PDF は PBI-35・GUI は PBI-36）を記録する。`pbi/README.md` と `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md` の PBI-34 状態を「完了（結果メモリンク付き）」へ、PBI-35 を「READY（着手可）」へ更新する。
+`pbi/archive/2026-12-23-34-backlog-workspace-core-text-first-restoration-lib-results.md` に、実行環境（`rustc`/`cargo` バージョン）、実装した公開 API、実測したテスト件数・コマンド結果、`Cargo.lock` 純 Rust ガード確認、未実施事項（実モデル重み接続・CLI/PDF は PBI-35・GUI は PBI-36）を記録する。`pbi/README.md` と `pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md` の PBI-34 状態を「完了（結果メモリンク付き）」へ、PBI-35 を「READY（着手可）」へ更新する。
 
 - [ ] **Step 3: CP932 検査とコミット**
 

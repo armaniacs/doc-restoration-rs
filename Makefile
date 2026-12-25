@@ -2,7 +2,7 @@ PYTHON_VERSION ?= 3.12
 RESEARCH_DIR := $(CURDIR)/research/doc-restoration
 UV_RUN := uv run --no-project --python $(PYTHON_VERSION) --with pillow --with numpy
 
-.PHONY: ci test test-full test-train docs-charset icon build-rust app run-gui check-rust test-rust e2e-gui package-check release-check release
+.PHONY: ci test test-full test-train docs-charset icon build-rust app run-gui check-rust test-rust e2e-gui package-check release-check release clean
 
 # Python research tests and CP932 docs charset check.
 # Tests that need the font file or the training extras are skipped; they never trigger a download.
@@ -76,3 +76,9 @@ test-train:
 
 docs-charset:
 	python3 $(CURDIR)/scripts/check-docs-charset.py
+
+clean:
+	cargo clean
+	rm -rf $(CURDIR)/target $(CURDIR)/dist $(CURDIR)/gui/src-tauri/gen $(RESEARCH_DIR)/target $(RESEARCH_DIR)/tract-harness/target
+	find $(RESEARCH_DIR) $(CURDIR)/scripts -type d -name __pycache__ -prune -exec rm -rf {} +
+	find $(RESEARCH_DIR) $(CURDIR)/scripts -type f -name '*.pyc' -delete

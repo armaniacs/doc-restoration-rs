@@ -31,8 +31,8 @@
 - [紹介サイト（GitHub Pages）](https://armaniacs.github.io/doc-restoration-rs/)（`site/` を `.github/workflows/pages.yml` で公開）
 - [PBI 台帳](pbi/README.md) / [研究ラウンド台帳](pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
 - [研究開発計画（2026-12-20・ラウンド 1 記録）](docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
-- [PBI-37 結果メモ（1x/2x 文字優先モデル・PBI-37b/c・目視 go）](pbi/2026-12-23-37-backlog-print-like-1x-2x-text-first-model-results.md)
-- [PBI-24 結果メモ（ラウンド 1 本評価）](pbi/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md)
+- [PBI-37 結果メモ（1x/2x 文字優先モデル・PBI-37b/c・目視 go）](pbi/archive/2026-12-23-37-backlog-print-like-1x-2x-text-first-model-results.md)
+- [PBI-24 結果メモ（ラウンド 1 本評価）](pbi/archive/2026-12-20-24-backlog-document-restoration-full-evaluation-results.md)
 - [調査メモ: 日本語文字超解像とRust実装調査](docs/research/日本語文字超解像とRust実装調査.md)（受領済みコメント。今後の調査の参考）
 - [外部文献・ライセンス調査レポート（PBI-28）](docs/research/2026-12-20-external-literature-license-survey.md)
 
