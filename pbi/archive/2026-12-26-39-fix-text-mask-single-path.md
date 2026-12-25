@@ -37,13 +37,13 @@ Scenario: マスクを使用しないモードでは実使用マスクを返さ�
 ```
 
 ## 受け入れ基準
-- [ ] `RestorationResult` または同等の復元 API から、実際にブレンドへ使われた `Option<GrayImage>` を取得できる。`TextPrioritized` は使用マスク、`CustomMask` は渡されたマスク、`FullPage` と `Original` は `None` を返す
-- [ ] `Restorer::restore_image` 内の前処理（despeckle、輝度計算、ハルフトーンガード、マスク推定）が 1 つの内部計画段階にまとまり、使用マスクを再利用する
-- [ ] `preview_page(include_mask=true)` は復元本体の使用マスクを返し、`Restorer::estimate_text_mask` を二重に呼ばない
-- [ ] GUI の `render_comparison(include_mask=true)` はレスポンス構築時に別経路の `estimate_text_mask` を呼ばず、実使用マスクを表示用オーバーレイへ変換する。`FullPage` ではオーバーレイを表示しない
-- [ ] 既存の `Restorer::estimate_text_mask` 公開 API は後方互換として残し、内部の共通前処理ヘルパを利用する（despeckle を伴わない生画像に対する従来の振る舞いを維持）
-- [ ] 復元画像の画素結果・フォールバック判定・エラー種別は変更前と一致する（`FullPage` の GUI オーバーレイ非表示は意図した仕様変更としてテストで固定する）
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] `RestorationResult` または同等の復元 API から、実際にブレンドへ使われた `Option<GrayImage>` を取得できる。`TextPrioritized` は使用マスク、`CustomMask` は渡されたマスク、`FullPage` と `Original` は `None` を返す
+- [x] `Restorer::restore_image` 内の前処理（despeckle、輝度計算、ハルフトーンガード、マスク推定）が 1 つの内部計画段階にまとまり、使用マスクを再利用する
+- [x] `preview_page(include_mask=true)` は復元本体の使用マスクを返し、`Restorer::estimate_text_mask` を二重に呼ばない
+- [x] GUI の `render_comparison(include_mask=true)` はレスポンス構築時に別経路の `estimate_text_mask` を呼ばず、実使用マスクを表示用オーバーレイへ変換する。`FullPage` ではオーバーレイを表示しない
+- [x] 既存の `Restorer::estimate_text_mask` 公開 API は後方互換として残し、内部の共通前処理ヘルパを利用する（despeckle を伴わない生画像に対する従来の振る舞いを維持）
+- [x] 復元画像の画素結果・フォールバック判定・エラー種別は変更前と一致する（`FullPage` の GUI オーバーレイ非表示は意図した仕様変更としてテストで固定する）
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -103,8 +103,8 @@ rg -n "estimate_text_mask|estimate_text_mask_with_halftone|mask_stats|preview_pa
 - **FullPage の表示差分**: これまで `full-page` でもマスクが表示されていたため、UI テストや手動手順の期待値を更新する。復元画像は変えない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] 復元画像の画素結果が変更前と同一であることをテストで確認している（FullPage のマスク非表示は仕様として固定）
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
-- [ ] README / CHANGELOG の API 記述とマスク表示仕様を更新している
-- [ ] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] 復元画像の画素結果が変更前と同一であることをテストで確認している（FullPage のマスク非表示は仕様として固定）
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] README / CHANGELOG の API 記述とマスク表示仕様を更新している
+- [x] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している

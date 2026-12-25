@@ -414,6 +414,44 @@ fn shared_pipeline_preview_progress_and_cancel_work() {
 }
 
 #[test]
+fn bdd_preview_mask_reuses_used_mask_after_despeckle() {
+    let mut img = synthetic_rgb(120, 96);
+    for y in 86..89 {
+        for x in 4..7 {
+            img.put_pixel(x, y, Rgb([40, 40, 40]));
+        }
+    }
+    let dyn_img = image::DynamicImage::ImageRgb8(img);
+    let opts = RestoreOptions::default();
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+    let req = opts.to_restore_request().unwrap();
+    let res = restorer.restore_image(&dyn_img, &req).unwrap();
+    let used = res.used_mask.clone().expect("used mask");
+    assert_eq!(
+        used.get_pixel(5, 87)[0],
+        0,
+        "despeckled margin speck must not survive into the used mask"
+    );
+
+    let raw_mask = restorer
+        .estimate_text_mask(&dyn_img, &opts.text_region)
+        .unwrap();
+    assert!(
+        raw_mask.get_pixel(5, 87)[0] > 0,
+        "raw-image estimate must still see the speck, proving despeckle matters"
+    );
+
+    let preview = preview_page(&restorer, &dyn_img, &opts, true).unwrap();
+    let preview_mask = preview.mask.expect("preview mask");
+    assert_eq!(preview_mask.as_raw(), used.as_raw());
+    assert_eq!(
+        preview.mask_stats.expect("stats").text_pixel_ratio,
+        res.mask_stats.expect("stats").text_pixel_ratio
+    );
+    assert_eq!((preview.image.width(), preview.image.height()), (120, 96));
+}
+
+#[test]
 fn bdd_cli_whiten_bg_default_and_no_whiten_bg_flag() {
     let tmp = TempDir::new().unwrap();
     let in_png = tmp.path().join("scan.png");

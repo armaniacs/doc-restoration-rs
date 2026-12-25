@@ -8,7 +8,6 @@
 
 | RICE | ファイル | 概要 | 種別 | 依存 | SP | 状態 |
 |---:|---|---|---|---|---:|---|
-| 9.6 | [2026-12-26-39-fix-text-mask-single-path.md](2026-12-26-39-fix-text-mask-single-path.md) | 文字マスク推定の単一経路化と実使用マスクの再利用 | fix | なし（2026-12-26 大局的コードレビュー発見） | 2 | 未着手 |
 | 6.0 | [2026-12-26-42-fix-pdf-document-session-page-loading.md](2026-12-26-42-fix-pdf-document-session-page-loading.md) | PDF 文書セッションによる 1 回パース・ページ読込境界 | fix | なし | 4 | 未着手 |
 | 6.0 | [2026-12-26-41-fix-gui-preview-payload-and-cache-budget.md](2026-12-26-41-fix-gui-preview-payload-and-cache-budget.md) | GUI プレビューの画像データ境界整理とバイト予算キャッシュ | fix | なし | 3 | 未着手 |
 | 3.8 | [2026-12-26-40-fix-config-conversion-and-invariants-dedup.md](2026-12-26-40-fix-config-conversion-and-invariants-dedup.md) | 設定変換・タイル不変条件・画像プリミティブの単一化 | fix | なし | 2 | 未着手 |
@@ -22,6 +21,12 @@
 - `hal-utokyo/Manga109-s` 承認取得後のゼロショット外部ベンチマーク実測（PBI-38 継続）
 
 ## アーカイブ履歴（`pbi/archive/`）
+
+### コードレビュー改善（2026-12-26）
+
+| 順序 | PBI | 概要 | 結果メモ / 状態 |
+|---|---|---|---|
+| 1 | [PBI-39](archive/2026-12-26-39-fix-text-mask-single-path.md) | 文字マスク推定の単一経路化と実使用マスクの再利用 | 完了（[結果メモ](archive/2026-12-26-39-fix-text-mask-single-path-results.md)） |
 
 ### ラウンド 2（8 件・完了）
 

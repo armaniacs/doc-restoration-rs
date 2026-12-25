@@ -131,11 +131,7 @@ pub fn preview_page(
 ) -> Result<PagePreview, AppError> {
     let req = opts.to_restore_request()?;
     let res = restorer.restore_image(img, &req)?;
-    let mask = if include_mask {
-        Some(restorer.estimate_text_mask(img, &opts.text_region)?)
-    } else {
-        None
-    };
+    let mask = if include_mask { res.used_mask } else { None };
     Ok(PagePreview {
         image: res.image,
         mask,

@@ -256,6 +256,85 @@ fn bdd_original_mode_and_full_page_and_custom_mask_and_fallback() {
     assert!(matches!(err, RestorationError::InvalidInput(_)));
 }
 
+#[test]
+fn bdd_used_mask_is_returned_only_when_blending_uses_it() {
+    let restorer = Restorer::new(RestorerConfig::default()).unwrap();
+    let page = synthetic_page();
+
+    let text_first = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            ),
+        )
+        .unwrap();
+    let used = text_first
+        .used_mask
+        .expect("text-first must expose used mask");
+    assert_eq!(used.dimensions(), (128, 64));
+    let stats = text_first.mask_stats.expect("mask stats");
+    let total = (used.width() * used.height()) as f32;
+    let high = used.pixels().filter(|p| p[0] >= 128).count() as f32;
+    assert!((high / total - stats.text_pixel_ratio).abs() < 1e-6);
+
+    let supplied = GrayImage::from_pixel(128, 64, Luma([255]));
+    let custom = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::CustomMask(supplied.clone()),
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        custom.used_mask.expect("custom mask returned").as_raw(),
+        supplied.as_raw()
+    );
+
+    let full_page = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::FullPage,
+            ),
+        )
+        .unwrap();
+    assert!(full_page.used_mask.is_none());
+
+    let original = restorer
+        .restore_image(
+            &page,
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Original,
+                RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            ),
+        )
+        .unwrap();
+    assert!(original.used_mask.is_none());
+
+    let uniform = DynamicImage::ImageRgb8(RgbImage::from_pixel(64, 64, Rgb([230, 230, 230])));
+    let fallback = restorer
+        .restore_image(
+            &uniform,
+            &RestoreRequest::new(
+                ScaleMode::X1,
+                RestorationMethod::Classical(ClassicalConfig::default()),
+                RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+            ),
+        )
+        .unwrap();
+    assert!(fallback.fallback_triggered);
+    assert!(fallback.used_mask.is_none());
+}
+
 #[cfg(feature = "tract")]
 #[test]
 fn bdd_onnx_1x_and_2x_with_sha256_and_warmup() {
