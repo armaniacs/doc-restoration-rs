@@ -36,14 +36,14 @@ Scenario: プレビュー失敗やキャンセル時も既存のエラー境界�
 ```
 
 ## 受け入れ基準
-- [ ] GUI の内部キャッシュ値は `Arc<RenderedSide>`（メタデータ＋`Arc<RgbImage>`）相当になり、キャッシュ取得時に payload 全体や画像バイト列を clone しない
-- [ ] 差分計算 `diff_to_rgba_overlay_png` 相当は `RgbImage` 同士を直接受け取り、`decode_png_data_url` で自分の PNG 出力を読み直さない。PNG data URL へのエンコードは Tauri 応答の最終境界で 1 回だけ行う
-- [ ] `BoundedCache` は件数上限に加えて総バイト予算を持ち、挿入後に総バイト数が予算を超えない。ページキャッシュとプレビューキャッシュの両方に適用するか、少なくともプレビューキャッシュに適用する
-- [ ] 出力される `ComparePreviewResponse` の JSON 形状（`dataUrl`、`width`、`height`、`elapsedMs`、`textPixelRatio`、`fallbackTriggered`、`fallbackReason`、`maskDataUrl`、`diffDataUrl`、`diffChangedRatio`）は変更前と同一である
-- [ ] `diff_changed_ratio` と差分オーバーレイの色・透明度は従来のテストケースと一致する
-- [ ] `AppState` の手動フィールド再構築を減らし、共有ハンドルを clone する構造にする（フィールド追加時の更新漏れ防止）
-- [ ] 既存の IPC JSON 契約テスト、キャンセルテスト、mask オーバーレイテストが全緑
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] GUI の内部キャッシュ値は `Arc<RenderedSide>`（メタデータ＋`Arc<RgbImage>`）相当になり、キャッシュ取得時に payload 全体や画像バイト列を clone しない
+- [x] 差分計算 `diff_to_rgba_overlay_png` 相当は `RgbImage` 同士を直接受け取り、`decode_png_data_url` で自分の PNG 出力を読み直さない。PNG data URL へのエンコードは Tauri 応答の最終境界で 1 回だけ行う
+- [x] `BoundedCache` は件数上限に加えて総バイト予算を持ち、挿入後に総バイト数が予算を超えない。ページキャッシュとプレビューキャッシュの両方に適用するか、少なくともプレビューキャッシュに適用する
+- [x] 出力される `ComparePreviewResponse` の JSON 形状（`dataUrl`、`width`、`height`、`elapsedMs`、`textPixelRatio`、`fallbackTriggered`、`fallbackReason`、`maskDataUrl`、`diffDataUrl`、`diffChangedRatio`）は変更前と同一である
+- [x] `diff_changed_ratio` と差分オーバーレイの色・透明度は従来のテストケースと一致する
+- [x] `AppState` の手動フィールド再構築を減らし、共有ハンドルを clone する構造にする（フィールド追加時の更新漏れ防止）
+- [x] 既存の IPC JSON 契約テスト、キャンセルテスト、mask オーバーレイテストが全緑
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -103,8 +103,8 @@ rg -n "BoundedCache|SideRenderPayload|decode_png_data_url|diff_to_rgba_overlay_p
 - **テスト専用デコード関数の残存**: 本番経路から `decode_png_data_url` への依存が消えたことを grep またはモジュール境界で確認する
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] GUI 応答 JSON 形状・差分出力・キャンセル挙動が変更前と一致する
-- [ ] キャッシュが総バイト予算を超えないことをテストで確認している
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
-- [ ] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] GUI 応答 JSON 形状・差分出力・キャンセル挙動が変更前と一致する
+- [x] キャッシュが総バイト予算を超えないことをテストで確認している
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`node --check gui/dist/app.js` が全緑
+- [x] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している

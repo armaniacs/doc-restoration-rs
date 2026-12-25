@@ -18,7 +18,7 @@ use doc_restoration_cli::{
     PageGeometry, RegionChoice, RestoreOptions, RestoreSummary,
 };
 use image::imageops::{resize, FilterType};
-use image::{DynamicImage, GrayImage, ImageFormat, Rgba, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, RgbImage, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
@@ -27,44 +27,66 @@ mod smoke;
 
 const PAGE_CACHE_LIMIT: usize = 8;
 const PREVIEW_CACHE_LIMIT: usize = 12;
+// The pixel budget allows up to 25M input pixels per page, so entry-count caps alone
+// cannot bound memory; keep explicit byte budgets for decoded pages and previews.
+const PAGE_CACHE_MAX_BYTES: usize = 512 * 1024 * 1024;
+const PREVIEW_CACHE_MAX_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
 struct BoundedCache<K, V> {
     cap: usize,
+    max_bytes: usize,
+    weight_fn: fn(&V) -> usize,
     order: VecDeque<K>,
-    entries: HashMap<K, V>,
+    entries: HashMap<K, (V, usize)>,
+    total_bytes: usize,
 }
 
 impl<K: Eq + Hash + Clone, V: Clone> BoundedCache<K, V> {
-    fn new(cap: usize) -> Self {
+    fn new(cap: usize, max_bytes: usize, weight_fn: fn(&V) -> usize) -> Self {
         Self {
             cap: cap.max(1),
+            max_bytes,
+            weight_fn,
             order: VecDeque::new(),
             entries: HashMap::new(),
+            total_bytes: 0,
         }
     }
 
     fn get(&mut self, key: &K) -> Option<V> {
-        let val = self.entries.get(key)?.clone();
+        let (val, _) = self.entries.get(key)?;
+        let out = val.clone();
         self.touch(key);
-        Some(val)
+        Some(out)
     }
 
     fn insert(&mut self, key: K, val: V) {
-        if self.entries.contains_key(&key) {
-            self.entries.insert(key.clone(), val);
-            self.touch(&key);
+        // Overwriting an existing key must release its previous weight before checking the budget.
+        if let Some((_, old_weight)) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old_weight);
+            if let Some(pos) = self.order.iter().position(|k| k == &key) {
+                self.order.remove(pos);
+            }
+        }
+        let weight = (self.weight_fn)(&val);
+        if weight > self.max_bytes {
             return;
         }
-        while self.entries.len() >= self.cap {
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.cap || self.total_bytes + weight > self.max_bytes)
+        {
             if let Some(oldest) = self.order.pop_front() {
-                self.entries.remove(&oldest);
+                if let Some((_, old_weight)) = self.entries.remove(&oldest) {
+                    self.total_bytes = self.total_bytes.saturating_sub(old_weight);
+                }
             } else {
                 break;
             }
         }
         self.order.push_back(key.clone());
-        self.entries.insert(key, val);
+        self.total_bytes += weight;
+        self.entries.insert(key, (val, weight));
     }
 
     fn touch(&mut self, key: &K) {
@@ -77,6 +99,11 @@ impl<K: Eq + Hash + Clone, V: Clone> BoundedCache<K, V> {
     #[cfg(test)]
     fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn total_bytes(&self) -> usize {
+        self.total_bytes
     }
 }
 
@@ -98,11 +125,31 @@ struct PreviewCacheKey {
     whiten_bg: bool,
 }
 
+type PageCacheEntry = Arc<(DynamicImage, PageGeometry)>;
+type PageCache = Arc<Mutex<BoundedCache<PageCacheKey, PageCacheEntry>>>;
+type PreviewCache = Arc<Mutex<BoundedCache<PreviewCacheKey, Arc<RenderedSide>>>>;
+
+#[derive(Clone)]
 struct AppState {
     restorer: Arc<Restorer>,
-    page_cache: Arc<Mutex<BoundedCache<PageCacheKey, (DynamicImage, PageGeometry)>>>,
-    preview_cache: Arc<Mutex<BoundedCache<PreviewCacheKey, CachedSideRender>>>,
+    page_cache: PageCache,
+    preview_cache: PreviewCache,
     cancel_flag: Arc<AtomicBool>,
+}
+
+fn page_entry_bytes(entry: &Arc<(DynamicImage, PageGeometry)>) -> usize {
+    entry.0.as_bytes().len()
+}
+
+fn rendered_side_bytes(side: &Arc<RenderedSide>) -> usize {
+    let image_bytes = side.image.as_raw().len();
+    let mask_bytes = side
+        .used_mask
+        .as_ref()
+        .map(|m| m.as_raw().len())
+        .unwrap_or(0);
+    let reason_bytes = side.fallback_reason.as_ref().map(|s| s.len()).unwrap_or(0);
+    image_bytes + mask_bytes + reason_bytes
 }
 
 impl Default for AppState {
@@ -111,8 +158,16 @@ impl Default for AppState {
             .unwrap_or_else(|e| panic!("failed to initialize Restorer: {e}"));
         Self {
             restorer: Arc::new(restorer),
-            page_cache: Arc::new(Mutex::new(BoundedCache::new(PAGE_CACHE_LIMIT))),
-            preview_cache: Arc::new(Mutex::new(BoundedCache::new(PREVIEW_CACHE_LIMIT))),
+            page_cache: Arc::new(Mutex::new(BoundedCache::new(
+                PAGE_CACHE_LIMIT,
+                PAGE_CACHE_MAX_BYTES,
+                page_entry_bytes,
+            ))),
+            preview_cache: Arc::new(Mutex::new(BoundedCache::new(
+                PREVIEW_CACHE_LIMIT,
+                PREVIEW_CACHE_MAX_BYTES,
+                rendered_side_bytes,
+            ))),
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -269,8 +324,12 @@ struct SideRenderPayload {
 }
 
 #[derive(Debug, Clone)]
-struct CachedSideRender {
-    payload: SideRenderPayload,
+struct RenderedSide {
+    image: Arc<RgbImage>,
+    elapsed_ms: u64,
+    text_pixel_ratio: Option<f32>,
+    fallback_triggered: bool,
+    fallback_reason: Option<String>,
     used_mask: Option<GrayImage>,
 }
 
@@ -333,18 +392,27 @@ fn build_default_export_path(
     }
 }
 
-fn encode_png_data_url(rgba_or_rgb: &DynamicImage) -> Result<String, String> {
+fn encode_png_data_url(
+    raw: &[u8],
+    width: u32,
+    height: u32,
+    color: ExtendedColorType,
+) -> Result<String, String> {
     let mut buf = Vec::new();
-    let mut cursor = Cursor::new(&mut buf);
-    rgba_or_rgb
-        .write_to(&mut cursor, ImageFormat::Png)
-        .map_err(|e| format!("プレビュー画像の PNG 変換に失敗しました: {e}"))?;
+    {
+        let mut cursor = Cursor::new(&mut buf);
+        let encoder = image::codecs::png::PngEncoder::new(&mut cursor);
+        encoder
+            .write_image(raw, width, height, color)
+            .map_err(|e| format!("プレビュー画像の PNG 変換に失敗しました: {e}"))?;
+    }
     Ok(format!(
         "data:image/png;base64,{}",
         BASE64_STANDARD.encode(&buf)
     ))
 }
 
+#[cfg(test)]
 fn decode_png_data_url(url: &str) -> Result<DynamicImage, String> {
     let encoded = url
         .strip_prefix("data:image/png;base64,")
@@ -352,7 +420,7 @@ fn decode_png_data_url(url: &str) -> Result<DynamicImage, String> {
     let bytes = BASE64_STANDARD
         .decode(encoded)
         .map_err(|e| format!("プレビュー PNG Base64 デコードに失敗しました: {e}"))?;
-    image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+    image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .map_err(|e| format!("プレビュー PNG デコードに失敗しました: {e}"))
 }
 
@@ -360,25 +428,20 @@ fn luma_norm(p: [u8; 3]) -> f32 {
     (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
 }
 
-fn diff_to_rgba_overlay_png(
-    left: &DynamicImage,
-    right: &DynamicImage,
-) -> Result<(String, f32), String> {
-    let l_rgb = left.to_rgb8();
-    let r_raw = right.to_rgb8();
-    let (w, h) = l_rgb.dimensions();
+fn diff_overlay_image(left: &RgbImage, right: &RgbImage) -> (RgbaImage, f32) {
+    let (w, h) = left.dimensions();
     let owned_r;
-    let r_rgb = if r_raw.dimensions() == (w, h) {
-        &r_raw
+    let r_rgb = if right.dimensions() == (w, h) {
+        right
     } else {
-        owned_r = resize(&r_raw, w, h, FilterType::Triangle);
+        owned_r = resize(right, w, h, FilterType::Triangle);
         &owned_r
     };
 
     let mut overlay = RgbaImage::new(w, h);
     let mut changed = 0usize;
     let total = (w as usize) * (h as usize);
-    for ((lp, rp), dst) in l_rgb.pixels().zip(r_rgb.pixels()).zip(overlay.pixels_mut()) {
+    for ((lp, rp), dst) in left.pixels().zip(r_rgb.pixels()).zip(overlay.pixels_mut()) {
         let dl = luma_norm(rp.0) - luma_norm(lp.0);
         if dl.abs() <= 0.025 {
             *dst = Rgba([0, 0, 0, 0]);
@@ -399,10 +462,7 @@ fn diff_to_rgba_overlay_png(
     } else {
         changed as f32 / total as f32
     };
-    Ok((
-        encode_png_data_url(&DynamicImage::ImageRgba8(overlay))?,
-        ratio,
-    ))
+    (overlay, ratio)
 }
 
 fn mask_to_rgba_overlay_png(mask: &GrayImage) -> Result<String, String> {
@@ -417,7 +477,24 @@ fn mask_to_rgba_overlay_png(mask: &GrayImage) -> Result<String, String> {
         };
         *dst = Rgba([20, 155, 145, alpha]);
     }
-    encode_png_data_url(&DynamicImage::ImageRgba8(overlay))
+    encode_png_data_url(overlay.as_raw(), w, h, ExtendedColorType::Rgba8)
+}
+
+fn side_payload(side: &RenderedSide) -> Result<SideRenderPayload, String> {
+    Ok(SideRenderPayload {
+        data_url: encode_png_data_url(
+            side.image.as_raw(),
+            side.image.width(),
+            side.image.height(),
+            ExtendedColorType::Rgb8,
+        )?,
+        width: side.image.width(),
+        height: side.image.height(),
+        elapsed_ms: side.elapsed_ms,
+        text_pixel_ratio: side.text_pixel_ratio,
+        fallback_triggered: side.fallback_triggered,
+        fallback_reason: side.fallback_reason.clone(),
+    })
 }
 
 fn load_page_cached(
@@ -425,7 +502,7 @@ fn load_page_cached(
     path: &str,
     page: usize,
     dpi: f32,
-) -> Result<(DynamicImage, PageGeometry), String> {
+) -> Result<PageCacheEntry, String> {
     let key = PageCacheKey {
         path: path.to_string(),
         page,
@@ -440,18 +517,20 @@ fn load_page_cached(
             return Ok(hit);
         }
     }
-    let loaded = load_page(
-        Path::new(path),
-        page,
-        dpi,
-        state.restorer.config().max_input_pixels,
-    )
-    .map_err(format_gui_error)?;
+    let loaded = Arc::new(
+        load_page(
+            Path::new(path),
+            page,
+            dpi,
+            state.restorer.config().max_input_pixels,
+        )
+        .map_err(format_gui_error)?,
+    );
     let mut cache = state
         .page_cache
         .lock()
         .map_err(|_| "内部キャッシュロックに失敗しました".to_string())?;
-    cache.insert(key, loaded.clone());
+    cache.insert(key, Arc::clone(&loaded));
     Ok(loaded)
 }
 
@@ -478,7 +557,7 @@ fn render_side_cached(
     page: usize,
     img: &DynamicImage,
     gui_opts: &GuiSideOptions,
-) -> Result<CachedSideRender, String> {
+) -> Result<Arc<RenderedSide>, String> {
     let opts = gui_opts.to_restore_options(None)?;
     let key = make_preview_cache_key(path, page, gui_opts, opts.scale);
     {
@@ -492,26 +571,21 @@ fn render_side_cached(
     }
 
     let preview = preview_page(&state.restorer, img, &opts, true).map_err(format_gui_error)?;
-    let payload = SideRenderPayload {
-        data_url: encode_png_data_url(&preview.image)?,
-        width: preview.image.width(),
-        height: preview.image.height(),
+    let side = Arc::new(RenderedSide {
+        image: Arc::new(preview.image.into_rgb8()),
         elapsed_ms: preview.elapsed_ms,
         text_pixel_ratio: preview.mask_stats.map(|s| s.text_pixel_ratio),
         fallback_triggered: preview.fallback_triggered,
         fallback_reason: preview.fallback_reason,
-    };
-    let cached = CachedSideRender {
-        payload,
         used_mask: preview.mask,
-    };
+    });
 
     let mut cache = state
         .preview_cache
         .lock()
         .map_err(|_| "プレビューキャッシュロックに失敗しました".to_string())?;
-    cache.insert(key, cached.clone());
-    Ok(cached)
+    cache.insert(key, Arc::clone(&side));
+    Ok(side)
 }
 
 #[tauri::command]
@@ -550,15 +624,15 @@ fn run_render_comparison(
     state: &AppState,
     req: ComparePreviewRequest,
 ) -> Result<ComparePreviewResponse, String> {
-    let (left_img, left_geom) = load_page_cached(state, &req.path, req.page, req.left.dpi)?;
-    let (right_img, _right_geom) = if req.right.dpi.to_bits() == req.left.dpi.to_bits() {
-        (left_img.clone(), left_geom)
+    let left_loaded = load_page_cached(state, &req.path, req.page, req.left.dpi)?;
+    let right_loaded = if req.right.dpi.to_bits() == req.left.dpi.to_bits() {
+        Arc::clone(&left_loaded)
     } else {
         load_page_cached(state, &req.path, req.page, req.right.dpi)?
     };
 
-    let left = render_side_cached(state, &req.path, req.page, &left_img, &req.left)?;
-    let right = render_side_cached(state, &req.path, req.page, &right_img, &req.right)?;
+    let left = render_side_cached(state, &req.path, req.page, &left_loaded.0, &req.left)?;
+    let right = render_side_cached(state, &req.path, req.page, &right_loaded.0, &req.right)?;
     let mask_data_url = if req.include_mask {
         match right.used_mask.as_ref() {
             Some(mask) => Some(mask_to_rgba_overlay_png(mask)?),
@@ -569,20 +643,26 @@ fn run_render_comparison(
     };
 
     let (diff_data_url, diff_changed_ratio) = if req.include_diff {
-        let l_img = decode_png_data_url(&left.payload.data_url)?;
-        let r_img = decode_png_data_url(&right.payload.data_url)?;
-        let (url, ratio) = diff_to_rgba_overlay_png(&l_img, &r_img)?;
+        let (overlay, ratio) = diff_overlay_image(&left.image, &right.image);
+        let url = encode_png_data_url(
+            overlay.as_raw(),
+            overlay.width(),
+            overlay.height(),
+            ExtendedColorType::Rgba8,
+        )?;
         (Some(url), Some(ratio))
     } else {
         (None, None)
     };
+    let left_payload = side_payload(&left)?;
+    let right_payload = side_payload(&right)?;
 
     Ok(ComparePreviewResponse {
         page: req.page,
-        width_pt: left_geom.width_pt,
-        height_pt: left_geom.height_pt,
-        left: left.payload,
-        right: right.payload,
+        width_pt: left_loaded.1.width_pt,
+        height_pt: left_loaded.1.height_pt,
+        left: left_payload,
+        right: right_payload,
         mask_data_url,
         diff_data_url,
         diff_changed_ratio,
@@ -594,21 +674,10 @@ async fn render_comparison(
     state: State<'_, AppState>,
     req: ComparePreviewRequest,
 ) -> Result<ComparePreviewResponse, String> {
-    let restorer = Arc::clone(&state.restorer);
-    let page_cache = Arc::clone(&state.page_cache);
-    let preview_cache = Arc::clone(&state.preview_cache);
-    let cancel_flag = Arc::clone(&state.cancel_flag);
-    tauri::async_runtime::spawn_blocking(move || {
-        let local_state = AppState {
-            restorer,
-            page_cache,
-            preview_cache,
-            cancel_flag,
-        };
-        run_render_comparison(&local_state, req)
-    })
-    .await
-    .map_err(|e| format!("処理スレッドエラー: {e}"))?
+    let local_state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || run_render_comparison(&local_state, req))
+        .await
+        .map_err(|e| format!("処理スレッドエラー: {e}"))?
 }
 
 #[tauri::command]
@@ -724,7 +793,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::Luma;
+    use image::{ImageFormat, Luma, Rgb};
 
     fn sample_side(scale: &str, method: &str, region: &str) -> GuiSideOptions {
         GuiSideOptions {
@@ -766,7 +835,7 @@ mod tests {
 
     #[test]
     fn bounded_cache_evicts_oldest_entry_and_updates_lru() {
-        let mut cache = BoundedCache::new(2);
+        let mut cache = BoundedCache::new(2, 100, |v: &i32| *v as usize);
         cache.insert("a", 1);
         cache.insert("b", 2);
         assert_eq!(cache.get(&"a"), Some(1)); // touch "a", so "b" is oldest
@@ -775,6 +844,53 @@ mod tests {
         assert_eq!(cache.get(&"b"), None);
         assert_eq!(cache.get(&"a"), Some(1));
         assert_eq!(cache.get(&"c"), Some(3));
+    }
+
+    #[test]
+    fn bounded_cache_enforces_byte_budget() {
+        let mut cache = BoundedCache::new(4, 10, |v: &i32| *v as usize);
+        cache.insert("a", 6);
+        cache.insert("b", 5); // evicts "a" (6 + 5 > 10)
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get(&"a"), None);
+        assert_eq!(cache.get(&"b"), Some(5));
+
+        cache.insert("c", 6); // evicts "b"
+        assert_eq!(cache.get(&"b"), None);
+        assert_eq!(cache.total_bytes(), 6);
+
+        cache.insert("too-big", 11); // single entry over budget must not be stored
+        assert_eq!(cache.get(&"too-big"), None);
+        assert_eq!(cache.total_bytes(), 6);
+        assert!(cache.total_bytes() <= 10);
+
+        // Overwriting an existing key replaces its weight atomically.
+        cache.insert("c", 4);
+        assert_eq!(cache.get(&"c"), Some(4));
+        assert_eq!(cache.total_bytes(), 4);
+    }
+
+    #[test]
+    fn cache_byte_weights_cover_image_mask_and_reason() {
+        let page = Arc::new((
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(4, 2, Rgb([200, 200, 200]))),
+            PageGeometry {
+                width_pt: 4.0,
+                height_pt: 2.0,
+                rotation_deg: 0,
+            },
+        ));
+        assert_eq!(page_entry_bytes(&page), 4 * 2 * 3);
+
+        let side = Arc::new(RenderedSide {
+            image: Arc::new(RgbImage::from_pixel(4, 2, Rgb([200, 200, 200]))),
+            elapsed_ms: 1,
+            text_pixel_ratio: Some(0.5),
+            fallback_triggered: false,
+            fallback_reason: Some("abc".to_string()),
+            used_mask: Some(GrayImage::from_pixel(4, 2, Luma([0]))),
+        });
+        assert_eq!(rendered_side_bytes(&side), 4 * 2 * 3 + 4 * 2 + 3);
     }
 
     #[test]
@@ -913,22 +1029,66 @@ mod tests {
     #[test]
     fn diff_overlay_reports_transparent_for_equal_and_highlights_changes() {
         use image::{Rgb, RgbImage};
-        let a = DynamicImage::ImageRgb8(RgbImage::from_pixel(4, 2, Rgb([200, 200, 200])));
-        let (same_url, same_ratio) = diff_to_rgba_overlay_png(&a, &a).expect("same diff");
+        let a = RgbImage::from_pixel(4, 2, Rgb([200, 200, 200]));
+        let (same_img, same_ratio) = diff_overlay_image(&a, &a);
         assert_eq!(same_ratio, 0.0);
-        let same_img = decode_png_data_url(&same_url).expect("decode").to_rgba8();
         assert!(same_img.pixels().all(|p| p.0[3] == 0));
 
-        let mut b_buf = RgbImage::from_pixel(4, 2, Rgb([200, 200, 200]));
-        b_buf.put_pixel(0, 0, Rgb([60, 60, 60])); // darkened -> magenta
-        b_buf.put_pixel(1, 0, Rgb([250, 250, 250])); // whitened -> cyan
-        let b = DynamicImage::ImageRgb8(b_buf);
-        let (diff_url, ratio) = diff_to_rgba_overlay_png(&a, &b).expect("changed diff");
+        let mut b = RgbImage::from_pixel(4, 2, Rgb([200, 200, 200]));
+        b.put_pixel(0, 0, Rgb([60, 60, 60])); // darkened -> magenta
+        b.put_pixel(1, 0, Rgb([250, 250, 250])); // whitened -> cyan
+        let (diff_img, ratio) = diff_overlay_image(&a, &b);
         assert!((ratio - 0.25).abs() < 1e-6);
-        let diff_img = decode_png_data_url(&diff_url).expect("decode").to_rgba8();
         assert!(diff_img.get_pixel(0, 0).0[0] > 180 && diff_img.get_pixel(0, 0).0[3] > 0);
         assert!(diff_img.get_pixel(1, 0).0[2] > 180 && diff_img.get_pixel(1, 0).0[3] > 0);
         assert_eq!(diff_img.get_pixel(2, 0).0[3], 0);
+
+        // Different right-side dimensions are resized to the left image size.
+        let wide = RgbImage::from_pixel(8, 4, Rgb([60, 60, 60]));
+        let (resized_diff, ratio) = diff_overlay_image(&a, &wide);
+        assert_eq!(resized_diff.dimensions(), (4, 2));
+        assert!(ratio > 0.0);
+    }
+
+    #[test]
+    fn preview_cache_reuses_shared_rendered_side() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("cache.pdf");
+        write_synthetic_pdf(&pdf_path, 1, 240, 320);
+        let state = AppState::default();
+        let path = pdf_path.to_string_lossy().to_string();
+        let opts = sample_side("1x", "classical", "text-first");
+        let loaded = load_page_cached(&state, &path, 1, opts.dpi).expect("load page");
+        let first = render_side_cached(&state, &path, 1, &loaded.0, &opts).expect("first side");
+        let second = render_side_cached(&state, &path, 1, &loaded.0, &opts).expect("cached side");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first.image, &second.image));
+    }
+
+    #[test]
+    fn render_comparison_include_diff_returns_overlay_without_decoding_data_urls() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pdf_path = dir.path().join("diff.pdf");
+        write_synthetic_pdf(&pdf_path, 1, 240, 320);
+        let state = AppState::default();
+        let resp = run_render_comparison(
+            &state,
+            ComparePreviewRequest {
+                path: pdf_path.to_string_lossy().to_string(),
+                page: 1,
+                left: sample_side("1x", "original", "text-first"),
+                right: sample_side("1x", "classical", "text-first"),
+                include_mask: false,
+                include_diff: true,
+            },
+        )
+        .expect("diff preview");
+        let ratio = resp.diff_changed_ratio.expect("ratio");
+        assert!(ratio > 0.0);
+        let url = resp.diff_data_url.expect("diff url");
+        let diff = decode_png_data_url(&url).expect("decode diff").to_rgba8();
+        assert_eq!(diff.dimensions(), (resp.left.width, resp.left.height));
+        assert!(diff.pixels().any(|p| p.0[3] > 0));
     }
 
     #[test]
