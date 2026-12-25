@@ -28,7 +28,7 @@ pub enum OutputFormat {
 }
 
 /// Restoration method choice shared across CLI flags and GUI controls.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MethodChoice {
     Original,
@@ -41,8 +41,30 @@ pub enum MethodChoice {
     },
 }
 
+impl MethodChoice {
+    /// Builds the `ModelSpec` for ONNX choices from the shared option fields.
+    /// Returns `None` for non-ONNX methods.
+    pub fn to_model_spec(&self, scale: ScaleMode) -> Option<ModelSpec> {
+        match self {
+            Self::Onnx {
+                model_path,
+                expected_sha256,
+                tile_size,
+                overlap,
+            } => {
+                let mut spec = ModelSpec::from_path(model_path, scale);
+                spec.expected_sha256 = expected_sha256.clone();
+                spec.tile_size = *tile_size;
+                spec.overlap = *overlap;
+                Some(spec)
+            }
+            Self::Original | Self::Classical => None,
+        }
+    }
+}
+
 /// Spatial routing policy choice shared across CLI flags and GUI controls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RegionChoice {
     TextFirst,
@@ -113,17 +135,7 @@ impl RestoreOptions {
         }
         self.classical.validate()?;
         self.text_region.validate()?;
-        if let MethodChoice::Onnx {
-            ref model_path,
-            ref expected_sha256,
-            tile_size,
-            overlap,
-        } = self.method
-        {
-            let mut spec = ModelSpec::from_path(model_path, self.scale);
-            spec.expected_sha256 = expected_sha256.clone();
-            spec.tile_size = tile_size;
-            spec.overlap = overlap;
+        if let Some(spec) = self.method.to_model_spec(self.scale) {
             spec.validate()?;
         }
         Ok(())
@@ -138,18 +150,11 @@ impl RestoreOptions {
         let method = match choice {
             MethodChoice::Original => RestorationMethod::Original,
             MethodChoice::Classical => RestorationMethod::Classical(self.classical.clone()),
-            MethodChoice::Onnx {
-                model_path,
-                expected_sha256,
-                tile_size,
-                overlap,
-            } => {
-                let mut spec = ModelSpec::from_path(model_path, self.scale);
-                spec.expected_sha256 = expected_sha256.clone();
-                spec.tile_size = *tile_size;
-                spec.overlap = *overlap;
-                RestorationMethod::OnnxModel(spec)
-            }
+            MethodChoice::Onnx { .. } => RestorationMethod::OnnxModel(
+                choice
+                    .to_model_spec(self.scale)
+                    .expect("ONNX choice always yields a model spec"),
+            ),
         };
         let region = match self.region {
             RegionChoice::TextFirst => RegionPolicy::TextPrioritized(self.text_region.clone()),
@@ -341,6 +346,53 @@ mod tests {
             ..RestoreOptions::default()
         };
         assert!(bad_q.validate().is_err());
+    }
+
+    #[test]
+    fn onnx_model_spec_conversion_is_shared_between_validation_and_request() {
+        let opts = RestoreOptions {
+            scale: ScaleMode::X2,
+            method: MethodChoice::Onnx {
+                model_path: PathBuf::from("/tmp/model.onnx"),
+                expected_sha256: Some("a".repeat(64)),
+                tile_size: 128,
+                overlap: 16,
+            },
+            ..RestoreOptions::default()
+        };
+        opts.validate().unwrap();
+        let req = opts.to_restore_request().unwrap();
+        let expected = opts.method.to_model_spec(opts.scale).unwrap();
+        assert_eq!(expected.scale, ScaleMode::X2);
+        assert_eq!(expected.tile_size, 128);
+        assert_eq!(expected.overlap, 16);
+        match req.method {
+            RestorationMethod::OnnxModel(spec) => {
+                assert_eq!(spec.scale, expected.scale);
+                assert_eq!(spec.tile_size, expected.tile_size);
+                assert_eq!(spec.overlap, expected.overlap);
+                assert_eq!(spec.expected_sha256, expected.expected_sha256);
+                assert!(matches!(spec.source, doc_restoration::ModelSource::Path(_)));
+            }
+            other => panic!("expected ONNX method, got {other:?}"),
+        }
+
+        let invalid = RestoreOptions {
+            method: MethodChoice::Onnx {
+                model_path: PathBuf::from("/tmp/model.onnx"),
+                expected_sha256: None,
+                tile_size: 7,
+                overlap: 0,
+            },
+            ..RestoreOptions::default()
+        };
+        assert!(invalid.validate().is_err());
+        assert!(invalid
+            .method
+            .to_model_spec(ScaleMode::X1)
+            .unwrap()
+            .validate()
+            .is_err());
     }
 
     #[test]

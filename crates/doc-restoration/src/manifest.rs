@@ -131,19 +131,21 @@ impl ModelEntry {
             ));
         }
         validate_safe_onnx_filename(&self.filename)?;
-        if self.tile_size < 8 {
-            return Err(RestorationError::ModelLoadError(format!(
-                "model {} tile_size must be >= 8, got {}",
-                self.id, self.tile_size
-            )));
-        }
-        if self.overlap >= self.tile_size / 2 {
-            return Err(RestorationError::ModelLoadError(format!(
-                "model {} overlap ({}) must be < tile_size / 2 ({})",
-                self.id,
-                self.overlap,
-                self.tile_size / 2
-            )));
+        match crate::types::validate_tile_overlap(self.tile_size, self.overlap) {
+            Ok(()) => {}
+            Err(crate::types::TilingError::TileTooSmall { tile_size }) => {
+                return Err(RestorationError::ModelLoadError(format!(
+                    "model {} tile_size must be >= 8, got {tile_size}",
+                    self.id
+                )));
+            }
+            Err(crate::types::TilingError::OverlapTooLarge { tile_size, overlap }) => {
+                return Err(RestorationError::ModelLoadError(format!(
+                    "model {} overlap ({overlap}) must be < tile_size / 2 ({})",
+                    self.id,
+                    tile_size / 2
+                )));
+            }
         }
         if self.opset < 1 {
             return Err(RestorationError::ModelLoadError(format!(
@@ -396,6 +398,37 @@ mod tests {
         assert!(bad_url.validate().is_err());
 
         assert!(ModelManifest::from_json_str("{not json").is_err());
+    }
+
+    #[test]
+    fn entry_validation_uses_shared_tiling_rules_and_preserves_error_kind() {
+        let mut entry = synthetic_entry(b"abc");
+        entry.tile_size = 7;
+        assert!(matches!(
+            entry.validate(),
+            Err(RestorationError::ModelLoadError(_))
+        ));
+        entry.tile_size = 16;
+        entry.overlap = 8;
+        assert!(matches!(
+            entry.validate(),
+            Err(RestorationError::ModelLoadError(_))
+        ));
+        entry.overlap = 7;
+        assert!(entry.validate().is_ok());
+
+        let mut spec = ModelSpec::from_bytes(vec![1, 2, 3], ScaleMode::X1);
+        spec.tile_size = 7;
+        assert!(matches!(
+            spec.validate(),
+            Err(RestorationError::InvalidInput(_))
+        ));
+        spec.tile_size = 16;
+        spec.overlap = 8;
+        assert!(matches!(
+            spec.validate(),
+            Err(RestorationError::InvalidInput(_))
+        ));
     }
 
     #[test]

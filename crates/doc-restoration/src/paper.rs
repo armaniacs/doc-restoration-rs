@@ -7,7 +7,10 @@
 
 use image::{Rgb, RgbImage};
 
-use crate::classical::{box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma};
+use crate::classical::{
+    blurred_rgb_planes, box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma,
+};
+use crate::interp::sample_bilinear;
 use crate::types::ScaleMode;
 
 /// Full-resolution (1x input grid) paper surface and figure-protection analysis.
@@ -32,38 +35,6 @@ fn erode_min_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec
         .into_iter()
         .map(|v| -v)
         .collect()
-}
-
-#[inline]
-fn sample_bilinear(
-    plane: &[f32],
-    src_w: usize,
-    src_h: usize,
-    dst_x: usize,
-    dst_y: usize,
-    dst_w: usize,
-    dst_h: usize,
-) -> f32 {
-    if src_w == dst_w && src_h == dst_h {
-        return plane[dst_y * src_w + dst_x];
-    }
-    let fx =
-        ((dst_x as f32 + 0.5) * (src_w as f32 / dst_w as f32) - 0.5).clamp(0.0, (src_w - 1) as f32);
-    let fy =
-        ((dst_y as f32 + 0.5) * (src_h as f32 / dst_h as f32) - 0.5).clamp(0.0, (src_h - 1) as f32);
-    let x0 = fx.floor() as usize;
-    let y0 = fy.floor() as usize;
-    let x1 = (x0 + 1).min(src_w - 1);
-    let y1 = (y0 + 1).min(src_h - 1);
-    let tx = fx - x0 as f32;
-    let ty = fy - y0 as f32;
-    let v00 = plane[y0 * src_w + x0];
-    let v10 = plane[y0 * src_w + x1];
-    let v01 = plane[y1 * src_w + x0];
-    let v11 = plane[y1 * src_w + x1];
-    let top = v00 + (v10 - v00) * tx;
-    let bot = v01 + (v11 - v01) * tx;
-    top + (bot - top) * ty
 }
 
 fn solve_3x3(m: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
@@ -353,17 +324,7 @@ pub(crate) fn analyze_paper_and_protection(
         };
     }
 
-    let mut in_r = Vec::with_capacity(total);
-    let mut in_g = Vec::with_capacity(total);
-    let mut in_b = Vec::with_capacity(total);
-    for px in img.pixels() {
-        in_r.push(f32::from(px[0]) / 255.0);
-        in_g.push(f32::from(px[1]) / 255.0);
-        in_b.push(f32::from(px[2]) / 255.0);
-    }
-    let mr = box_blur_f32(&in_r, w, h, 2);
-    let mg = box_blur_f32(&in_g, w, h, 2);
-    let mb = box_blur_f32(&in_b, w, h, 2);
+    let (mr, mg, mb) = blurred_rgb_planes(img, 2);
 
     let mut chroma_1x = vec![0.0f32; total];
     let mut p_color_raw = vec![0.0f32; total];

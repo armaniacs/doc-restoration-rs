@@ -47,114 +47,16 @@ fn synthetic_page() -> DynamicImage {
 }
 
 #[cfg(feature = "tract")]
+#[path = "../src/test_support.rs"]
+mod test_support;
+
+#[cfg(feature = "tract")]
 mod minimal_onnx {
-    fn varint(buf: &mut Vec<u8>, mut v: u64) {
-        while v >= 0x80 {
-            buf.push((v as u8 & 0x7f) | 0x80);
-            v >>= 7;
-        }
-        buf.push(v as u8);
-    }
-    fn bytes_field(buf: &mut Vec<u8>, field: u64, data: &[u8]) {
-        varint(buf, (field << 3) | 2);
-        varint(buf, data.len() as u64);
-        buf.extend_from_slice(data);
-    }
-    fn int_field(buf: &mut Vec<u8>, field: u64, v: i64) {
-        varint(buf, field << 3);
-        varint(buf, v as u64);
-    }
-    fn value_info(name: &str, dims: [i64; 4]) -> Vec<u8> {
-        let mut shape = Vec::new();
-        for d in dims {
-            let mut dim = Vec::new();
-            int_field(&mut dim, 1, d);
-            bytes_field(&mut shape, 1, &dim);
-        }
-        let mut tt = Vec::new();
-        int_field(&mut tt, 1, 1);
-        bytes_field(&mut tt, 2, &shape);
-        let mut tp = Vec::new();
-        bytes_field(&mut tp, 1, &tt);
-        let mut vi = Vec::new();
-        bytes_field(&mut vi, 1, name.as_bytes());
-        bytes_field(&mut vi, 2, &tp);
-        vi
-    }
-    fn attr_int(name: &str, v: i64) -> Vec<u8> {
-        let mut a = Vec::new();
-        bytes_field(&mut a, 1, name.as_bytes());
-        int_field(&mut a, 3, v);
-        int_field(&mut a, 20, 2);
-        a
-    }
-    fn attr_str(name: &str, v: &str) -> Vec<u8> {
-        let mut a = Vec::new();
-        bytes_field(&mut a, 1, name.as_bytes());
-        bytes_field(&mut a, 4, v.as_bytes()); // AttributeProto.s = field 4
-        int_field(&mut a, 20, 3);
-        a
-    }
-    fn node(inputs: &[&str], outputs: &[&str], op: &str, attrs: &[Vec<u8>]) -> Vec<u8> {
-        let mut n = Vec::new();
-        for i in inputs {
-            bytes_field(&mut n, 1, i.as_bytes());
-        }
-        for o in outputs {
-            bytes_field(&mut n, 2, o.as_bytes());
-        }
-        bytes_field(&mut n, 4, op.as_bytes());
-        for a in attrs {
-            bytes_field(&mut n, 5, a);
-        }
-        n
-    }
-    fn wrap(graph: Vec<u8>) -> Vec<u8> {
-        let mut opset = Vec::new();
-        bytes_field(&mut opset, 1, b"");
-        int_field(&mut opset, 2, 17);
-        let mut m = Vec::new();
-        int_field(&mut m, 1, 8);
-        bytes_field(&mut m, 7, &graph);
-        bytes_field(&mut m, 8, &opset);
-        m
-    }
     pub fn identity_1x(tile: usize) -> Vec<u8> {
-        let t = tile as i64;
-        let mut g = Vec::new();
-        bytes_field(&mut g, 1, &node(&["x"], &["y"], "Identity", &[]));
-        bytes_field(&mut g, 2, b"id1x");
-        bytes_field(&mut g, 11, &value_info("x", [1, 3, t, t]));
-        bytes_field(&mut g, 12, &value_info("y", [1, 3, t, t]));
-        wrap(g)
+        super::test_support::onnx_builder::build_identity_1x_onnx(tile)
     }
     pub fn upscale_2x(tile: usize) -> Vec<u8> {
-        let t = tile as i64;
-        let mut g = Vec::new();
-        bytes_field(
-            &mut g,
-            1,
-            &node(
-                &["x", "x", "x", "x"],
-                &["c"],
-                "Concat",
-                &[attr_int("axis", 1)],
-            ),
-        );
-        bytes_field(
-            &mut g,
-            1,
-            &node(
-                &["c"],
-                &["y"],
-                "DepthToSpace",
-                &[attr_int("blocksize", 2), attr_str("mode", "DCR")],
-            ),
-        );
-        bytes_field(&mut g, 2, b"up2x");
-        bytes_field(&mut g, 11, &value_info("x", [1, 3, t, t]));
-        bytes_field(&mut g, 12, &value_info("y", [1, 3, t * 2, t * 2]));
-        wrap(g)
+        super::test_support::onnx_builder::build_upscale_2x_onnx(tile)
     }
 }
 
