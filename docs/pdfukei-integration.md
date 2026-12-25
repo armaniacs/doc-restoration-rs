@@ -87,11 +87,13 @@ impl DocRestorationAdapter {
         };
         Ok(Self {
             restorer,
-            request: RestoreRequest {
-                scale: spec.scale,
-                method: RestorationMethod::OnnxModel(spec),
+            // 既定は BackgroundPolicy::WhitenPaper。原紙の色を残す場合は
+            // .with_background(BackgroundPolicy::KeepOriginal) を付ける。
+            request: RestoreRequest::new(
+                spec.scale,
+                RestorationMethod::OnnxModel(spec),
                 region,
-            },
+            ),
         })
     }
 
@@ -116,7 +118,7 @@ impl DocRestorationAdapter {
 ## 5. PBI-26（`pdfukei` 0.10.0 以降）着手前チェックリスト
 
 - [x] オーナーによる GitHub Release `v0.1.0` への 3 ONNX + `SHA256SUMS.txt` アップロード完了（[`docs/release-checklist.md`](release-checklist.md)）
-- [x] オーナーによる crates.io への `doc-restoration = "0.1.0"` 初回 publish 完了
+- [x] オーナーによる crates.io への `doc-restoration = "=0.2.0"` publish 完了（GitHub Release `v0.2.0` 作成済み・公式モデル `v0.1.0` 互換）
 - [ ] `pdfukei` 側で `doc-restoration = "=0.2.0"` を追加し、`orono_model_store.rs` と同型のモデルストアを実装
 - [ ] `pdfukei` 側で `RUSTC_WRAPPER="" make ci`（`architecture_guard.rs` を含む）および GUI 変更時は `make e2e-app` が全緑
-- [ ] 評価結果と制約の確認: [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](eval/2026-12-24-v0.1.0-eval-and-bench.md)
+- [ ] 評価結果と制約の確認: [`docs/eval/2026-12-25-v0.2.0-eval-and-bench.md`](eval/2026-12-25-v0.2.0-eval-and-bench.md) / [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](eval/2026-12-24-v0.1.0-eval-and-bench.md)

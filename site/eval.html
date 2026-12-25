@@ -303,7 +303,7 @@
           </table>
         </div>
         <div class="callout warn">
-          <strong>未昇格の理由（トレードオフ）:</strong> <code>v0.2.0-rc-2x-fp</code> は推論速度を維持したまま <code>v0.1.0</code> 比で PubLayNet PSNR <strong>+2.67 dB</strong>・SSIM <strong>+0.1038</strong>・インク MAE <strong>-20.89</strong>・背景 MAE <strong>-4.57</strong> と大きく改善しました。しかし、全体 PSNR（<code>17.76</code>）はまだ <code>identity</code>（<code>19.80 dB</code>）未満で、合成 <code>val</code> の保護領域 PSNR が <code>-1.50 dB</code>（<code>fp</code>）/ <code>-0.57 dB</code>（<code>tf</code>）低下し、拡大表示で網掛けの粒状感もやや柔らかくなります。そのため <code>v0.2.0</code> では昇格を見送り、公式モデルは <code>v0.1.0</code> のまま維持しています。詳細は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md">v0.2.0-rc 評価レポート</a> を参照してください。
+          <strong>未昇格の理由（トレードオフ）:</strong> <code>v0.2.0-rc-2x-fp</code> は推論速度を維持したまま <code>v0.1.0</code> 比で PubLayNet PSNR <strong>+2.67 dB</strong>・SSIM <strong>+0.1038</strong>・インク MAE <strong>-20.89</strong>・背景 MAE <strong>-4.57</strong> と大きく改善しました。しかし、全体 PSNR（<code>17.76</code>）はまだ <code>identity</code>（<code>19.80 dB</code>）未満で、合成 <code>val</code> の保護領域 PSNR が <code>-1.50 dB</code>（<code>fp</code>）/ <code>-0.57 dB</code>（<code>tf</code>）低下し、拡大表示で網掛けの粒状感もやや柔らかくなります。そのため <code>v0.2.0</code> では昇格を見送り、公式モデルは <code>v0.1.0</code> のまま維持しています。本候補の目視判定・再学習と <code>Manga109-s</code> ゼロショット実測は <strong><code>v0.3.0</code> 目標</strong> として追跡します。詳細は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md">v0.2.0-rc 評価レポート</a> を参照してください。
         </div>
 
         <h3>Manga109-s ローカル評価コマンド（承認取得後）</h3>

@@ -24,8 +24,10 @@
 
 - [人間目視主軸・文字優先・CLI/GUI 同梱 設計書（2026-12-23・現行正本）](docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)
 - [`pdfukei` 連携ガイド（exact pin / モデルストア分離）](docs/pdfukei-integration.md)
-- [v0.1.0 評価・ベンチマーク記録（`--unseal-test` / A4 150 DPI）](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md)
-- [v0.1.0 リリースチェックリスト（オーナー手動手順）](docs/release-checklist.md)
+- [v0.2.0 評価・ベンチマーク記録（紙地白化・A4 150 DPI 実測）](docs/eval/2026-12-25-v0.2.0-eval-and-bench.md)
+- [v0.1.0 評価・ベンチマーク記録（`--unseal-test` / A4 150 DPI 基準）](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md)
+- [v0.2.0-rc マルチスケール 2x 候補評価（v0.3.0 候補・未昇格）](docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md)
+- [リリースチェックリスト（`make` 一発化）](docs/release-checklist.md)
 - [紹介サイト（GitHub Pages）](https://armaniacs.github.io/doc-restoration-rs/)（`site/` を `.github/workflows/pages.yml` で公開）
 - [PBI 台帳](pbi/README.md) / [研究ラウンド台帳](pbi/2026-12-20-00-backlog-license-clean-document-restoration-research.md)
 - [研究開発計画（2026-12-20・ラウンド 1 記録）](docs/superpowers/specs/2026-12-20-license-clean-document-restoration-research-plan.md)
@@ -86,11 +88,11 @@ fn restore_example(img: &DynamicImage, model_dir: &std::path::Path) -> Result<Dy
 
 | model id | ファイル名 | 倍率 | tile | サイズ (B) | 推奨領域 | A4 150 DPI 中央値 (M1) | max RSS |
 | --- | --- | --- | ---: | ---: | --- | ---: | ---: |
-| `text-first-1x-aux-v0.1.0` | `doc-restoration-1x-auxmask-v0.1.0.onnx` | `X1` | 256 | 725,538 | `full-page` | 2833.88 ms (`fp`) / 2988.54 ms (`tf`) | 246 MB |
-| `text-first-2x-t128-v0.1.0` | `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` | `X2` | 128 | 567,351 | `text-first` | 919.17 ms (`fp`) / 972.49 ms (`tf`) | 182 MB |
-| `text-first-2x-t256-v0.1.0` | `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` | `X2` | 256 | 567,379 | `text-first` | 1025.83 ms (`tf`) | 262 MB |
+| `text-first-1x-aux-v0.1.0` | `doc-restoration-1x-auxmask-v0.1.0.onnx` | `X1` | 256 | 725,538 | `full-page` | 3036.3 ms (`fp`) / 3150.9 ms (`tf`) | 313 MB |
+| `text-first-2x-t128-v0.1.0` | `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` | `X2` | 128 | 567,351 | `text-first` | 981.4 ms (`fp`) / 1070.8 ms (`tf`) | 201 MB |
+| `text-first-2x-t256-v0.1.0` | `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` | `X2` | 256 | 567,379 | `text-first` | 1099.1 ms (`tf`) | 275 MB |
 
-詳細・再現コマンド・`--unseal-test` 評価・制限は [docs/eval/2026-12-24-v0.1.0-eval-and-bench.md](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) を参照してください。
+上表は `v0.2.0` 既定（`BackgroundPolicy::WhitenPaper`）の実測値です（`--no-whiten-bg` / `KeepOriginal` 指定時は `v0.1.0` 基準 `2833.9 ms` / `919.2 ms` と同等）。詳細・再現コマンド・`--unseal-test` 評価・制限は [docs/eval/2026-12-25-v0.2.0-eval-and-bench.md](docs/eval/2026-12-25-v0.2.0-eval-and-bench.md) および [docs/eval/2026-12-24-v0.1.0-eval-and-bench.md](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) を参照してください。
 
 ### 既知の制限
 
@@ -111,6 +113,11 @@ fn restore_example(img: &DynamicImage, model_dir: &std::path::Path) -> Result<Dy
 6. **PBI-26（`pdfukei` 側・`pdfukei` 0.10.0 以降）**: `pdfukei` の独立ライブラリ依存・統合
 7. **任意**: **PBI-33**（推論バックエンド比較、低優先）、**PBI-27**（研究成果の発信、ON HOLD）
 
+### 次期目標（v0.3.0 候補）
+
+- 未昇格の `v0.2.0-rc` マルチスケール 2x 候補（[docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md](docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md)）の目視判定と、保護領域 PSNR・網掛け粒状感を両立させる再学習
+- `hal-utokyo/Manga109-s` 承認取得後のゼロショット外部ベンチマーク実測（PBI-38 継続）
+
 ### ラウンド 1（完了・基盤資産として維持）
 
 - **PBI-21**（合成ベンチマーク）、**PBI-22**（評価ハーネス）、**PBI-23**（軽量 1x 試作）、**PBI-24**（OCR 基準本評価・候補 `w24aug` 不採用）、**PBI-28**（外部文献・ライセンス一次調査）、**PBI-29**（二次劣化と sinc）、**PBI-30**（構造系補助損失アブレーション）
@@ -118,9 +125,10 @@ fn restore_example(img: &DynamicImage, model_dir: &std::path::Path) -> Result<Dy
 ## 使い方（ソースビルド）
 
 ```sh
-# CLI（純 Rust・WebView 非依存）
+# CLI（純 Rust・WebView 非依存。既定で印刷向け紙地白化 ON、原紙の色を残す場合は --no-whiten-bg）
 cargo run -p doc-restoration-cli -- inspect path/to/input.pdf
 cargo run -p doc-restoration-cli -- restore path/to/input.pdf -o out-2x.pdf --scale 2x --method classical --region text-first
+cargo run -p doc-restoration-cli -- restore path/to/input.pdf -o out-kept.pdf --scale 2x --method classical --region text-first --no-whiten-bg
 cargo run -p doc-restoration-cli -- compare path/to/input.pdf -o compare-out --methods original,classical --scale 1x
 
 # デスクトップ GUI（Tauri v2・ゼロビルド gui/dist/）
