@@ -37,14 +37,14 @@ Scenario: モデル改ざん・欠落・サイズ不一致・倍率不一致の�
 ```
 
 ## 受け入れ基準
-- [ ] 検証済みモデル資産（SHA-256、バイト列の `Arc`、タイル・倍率・形状情報）と最適化済み実行プランのキャッシュが分離される
-- [ ] `ModelSpec` の解決は 1 回行われ、`restore_image` の事前検証と `run_tiled` 内の再取得が二重にモデルを読込・ハッシュしない。2 ページ目以降はキャッシュヒット時にファイル読込と SHA-256 を再実行しない
-- [ ] `ModelSource::Bytes` は検証時に 1 回だけ所有権を取り込み、ページごとに `Vec<u8>` を clone しない
-- [ ] プランキャッシュの同一キー構築は単一フライトになり、並列 `restore_batch` で複数ページが同時に到着しても `build_plan` が 1 回だけ実行される
-- [ ] フォールバック判定より前にモデル検証が失敗する現行の fail-fast 挙動を維持し、欠落・SHA 不一致・倍率不一致・出力形状不一致で `ModelLoadError` を返す。検証後にファイルが差し替えられた場合は解決時点の検証済みバイト列をセッション内で使い続ける仕様をテストで固定し、README/API 注記に明記する
-- [ ] `ModelManifest::to_model_spec_in_dir` で検証済みの資産を `Restorer` が再読込・再ハッシュしない経路（または互換を保った任意の解決 API）を用意し、既存のマニフェスト API とエラー種別は維持する
-- [ ] CLI 共有層の復元経路が ONNX モデルの解決をページごとに繰り返さない（必要なら `warmup`/事前解決を利用する）
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo test --doc` が全緑
+- [x] 検証済みモデル資産（SHA-256、バイト列の `Arc`、タイル・倍率・形状情報）と最適化済み実行プランのキャッシュが分離される
+- [x] `ModelSpec` の解決は 1 回行われ、`restore_image` の事前検証と `run_tiled` 内の再取得が二重にモデルを読込・ハッシュしない。2 ページ目以降はキャッシュヒット時にファイル読込と SHA-256 を再実行しない
+- [x] `ModelSource::Bytes` は検証時に 1 回だけ所有権を取り込み、ページごとに `Vec<u8>` を clone しない
+- [x] プランキャッシュの同一キー構築は単一フライトになり、並列 `restore_batch` で複数ページが同時に到着しても `build_plan` が 1 回だけ実行される
+- [x] フォールバック判定より前にモデル検証が失敗する現行の fail-fast 挙動を維持し、欠落・SHA 不一致・倍率不一致・出力形状不一致で `ModelLoadError` を返す。検証後にファイルが差し替えられた場合は解決時点の検証済みバイト列をセッション内で使い続ける仕様をテストで固定し、README/API 注記に明記する
+- [x] `ModelManifest::to_model_spec_in_dir` で検証済みの資産を `Restorer` が再読込・再ハッシュしない経路（または互換を保った任意の解決 API）を用意し、既存のマニフェスト API とエラー種別は維持する
+- [x] CLI 共有層の復元経路が ONNX モデルの解決をページごとに繰り返さない（必要なら `warmup`/事前解決を利用する）
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo test --doc` が全緑
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -109,9 +109,9 @@ rg -n "PlanCache|get_or_build|run_tiled|load_and_verify_model_bytes|to_model_spe
 - **重みの非コミット**: テストは既存のコード生成極小 ONNX を使い、実モデルや `.onnx` ファイルを追加しない
 
 ## Definition of Done
-- [ ] 全 BDD シナリオが自動テストとして実装されパスしている
-- [ ] ページあたりのモデル読込・SHA-256 検証が 1 回の解決にまとまり、並列 cold cache でもプラン構築が 1 回であることをテストで確認している
-- [ ] 既存の fail-fast・SHA/形状/倍率エラー・マニフェスト API の後方互換が維持されている
-- [ ] README/API 注記にモデル検証タイミングとセッション固定仕様を記載している
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo test --doc` が全緑
-- [ ] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している
+- [x] 全 BDD シナリオが自動テストとして実装されパスしている
+- [x] ページあたりのモデル読込・SHA-256 検証が 1 回の解決にまとまり、並列 cold cache でもプラン構築が 1 回であることをテストで確認している
+- [x] 既存の fail-fast・SHA/形状/倍率エラー・マニフェスト API の後方互換が維持されている
+- [x] README/API 注記にモデル検証タイミングとセッション固定仕様を記載している
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo test --doc` が全緑
+- [x] 結果メモを `pbi/` に記録し、`pbi/README.md` を更新している

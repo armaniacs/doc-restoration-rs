@@ -13,7 +13,7 @@ use crate::error::RestorationError;
 use crate::mask::{
     estimate_text_mask, estimate_text_mask_with_halftone, feather_blend, luma_and_halftone_planes,
 };
-use crate::onnx::PlanCache;
+use crate::onnx::{ModelResolver, OnnxExecution, PlanCache};
 use crate::paper::{analyze_paper_and_protection, snap_near_white_paper, whiten_paper_background};
 use crate::types::{
     BackgroundPolicy, MaskStats, ModelSpec, RegionPolicy, RestorationMethod, RestorationResult,
@@ -23,7 +23,8 @@ use crate::types::{
 /// Thread-safe (`Send + Sync`) entry point for 1x/2x text-first document restoration.
 pub struct Restorer {
     cfg: RestorerConfig,
-    cache: PlanCache,
+    models: ModelResolver,
+    plans: PlanCache,
 }
 
 impl Restorer {
@@ -31,7 +32,8 @@ impl Restorer {
         cfg.validate()?;
         Ok(Self {
             cfg,
-            cache: PlanCache::new(),
+            models: ModelResolver::new(),
+            plans: PlanCache::new(),
         })
     }
 
@@ -39,10 +41,11 @@ impl Restorer {
         &self.cfg
     }
 
-    /// Pre-loads and optimizes a local ONNX model into the plan cache.
+    /// Pre-loads and optimizes a local ONNX model into the session caches.
     pub fn warmup(&self, spec: &ModelSpec) -> Result<(), RestorationError> {
         spec.validate()?;
-        self.cache.get_or_build(spec, self.cfg.use_plan_cache)?;
+        let model = self.models.resolve(spec, self.cfg.use_plan_cache)?;
+        self.plans.prepare(&model, spec, self.cfg.use_plan_cache)?;
         Ok(())
     }
 
@@ -68,17 +71,22 @@ impl Restorer {
         let rgb = img.to_rgb8();
         self.check_pixel_limit(&rgb)?;
 
-        if let RestorationMethod::OnnxModel(ref spec) = req.method {
-            spec.validate()?;
-            if spec.scale != req.scale {
-                return Err(RestorationError::ModelLoadError(format!(
-                    "model scale {:?} does not match requested scale {:?}",
-                    spec.scale, req.scale
-                )));
-            }
-            // Fail fast on missing, corrupt, or tampered models even if the page triggers fallback.
-            self.cache.get_or_build(spec, self.cfg.use_plan_cache)?;
-        }
+        let onnx_execution: Option<OnnxExecution> =
+            if let RestorationMethod::OnnxModel(ref spec) = req.method {
+                spec.validate()?;
+                if spec.scale != req.scale {
+                    return Err(RestorationError::ModelLoadError(format!(
+                        "model scale {:?} does not match requested scale {:?}",
+                        spec.scale, req.scale
+                    )));
+                }
+                // Fail fast on missing, corrupt, or tampered models even if the page triggers fallback.
+                // Resolve once per session (cached afterwards) and prepare the execution plan once.
+                let model = self.models.resolve(spec, self.cfg.use_plan_cache)?;
+                Some(self.plans.prepare(&model, spec, self.cfg.use_plan_cache)?)
+            } else {
+                None
+            };
         if let RestorationMethod::Classical(ref ccfg) = req.method {
             ccfg.validate()?;
         }
@@ -145,10 +153,11 @@ impl Restorer {
                     ScaleMode::X1 => restore_classical_1x(&working_rgb, ccfg),
                     ScaleMode::X2 => restore_classical_2x(&working_rgb, ccfg),
                 },
-                RestorationMethod::OnnxModel(spec) => {
-                    let raw = self
-                        .cache
-                        .run_tiled(&working_rgb, spec, self.cfg.use_plan_cache)?;
+                RestorationMethod::OnnxModel(_) => {
+                    let execution = onnx_execution
+                        .as_ref()
+                        .expect("ONNX execution must be prepared before text path");
+                    let raw = execution.run_tiled(&working_rgb)?;
                     clamp_invented_chroma(&working_rgb, &raw, req.scale)
                 }
             };

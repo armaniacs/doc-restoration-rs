@@ -44,6 +44,7 @@ doc-restoration = { version = "=0.2.0", default-features = false }
    - ファイル名のパストラバーサル拒否（`.onnx` のみ、`/`・`\`・`..` 不可）
    - 実ファイルの存在・サイズ完全一致・SHA-256 完全一致
 3. 欠落・破損・改ざん・バージョン不一致時は `RestorationError::ModelLoadError` を明示返却する（パニックや暗黙ダウンロードを行わない）。
+4. `to_model_spec_in_dir` / `to_model_spec_from_bytes` は検証済みバイト列を `ModelSource::VerifiedBytes` として返す。`Restorer` は初回解決時にモデルを 1 回だけ検証してセッションに固定し、以降のページでは再読込・再ハッシュせず、モデルと最適化プランを再利用する。同じ `Restorer` セッション中は元ファイルが差し替えられても検証済みバイト列を使い続ける（新規 `Restorer` では再検証する）。
 
 ## 3. 薄いアダプタ設計（推奨パターン）
 

@@ -8,7 +8,6 @@
 
 | RICE | ファイル | 概要 | 種別 | 依存 | SP | 状態 |
 |---:|---|---|---|---|---:|---|
-| 3.2 | [2026-12-26-43-fix-onnx-model-verify-and-plan-cache-lifecycle.md](2026-12-26-43-fix-onnx-model-verify-and-plan-cache-lifecycle.md) | ONNX モデル検証とプランキャッシュのライフサイクル分離 | fix | なし | 5 | 未着手 |
 | 参考 6.83 | [2026-12-20-27-backlog-optional-research-dissemination.md](2026-12-20-27-backlog-optional-research-dissemination.md) | 研究成果の発信（任意・学会発表／技術記事／論文ドラフト） | backlog | PBI-25 完了後・価値ある成果とオーナー希望がある場合のみ | 3 | 任意・ON HOLD（主シーケンス外） |
 | 0.67 | [2026-12-20-33-backlog-inference-backend-comparison-spike.md](2026-12-20-33-backlog-inference-backend-comparison-spike.md) | 推論バックエンド比較スパイク（低優先） | backlog | PBI-23, PBI-28 | 3 | 任意・低優先 |
 
@@ -27,6 +26,7 @@
 | 2 | [PBI-41](archive/2026-12-26-41-fix-gui-preview-payload-and-cache-budget.md) | GUI プレビューの画像データ境界整理とバイト予算キャッシュ | 完了（[結果メモ](archive/2026-12-26-41-fix-gui-preview-payload-and-cache-budget-results.md)） |
 | 3 | [PBI-42](archive/2026-12-26-42-fix-pdf-document-session-page-loading.md) | PDF 文書セッションによる 1 回パース・ページ読込境界 | 完了（[結果メモ](archive/2026-12-26-42-fix-pdf-document-session-page-loading-results.md)） |
 | 4 | [PBI-40](archive/2026-12-26-40-fix-config-conversion-and-invariants-dedup.md) | 設定変換・タイル不変条件・画像プリミティブの単一化 | 完了（[結果メモ](archive/2026-12-26-40-fix-config-conversion-and-invariants-dedup-results.md)） |
+| 5 | [PBI-43](archive/2026-12-26-43-fix-onnx-model-verify-and-plan-cache-lifecycle.md) | ONNX モデル検証とプランキャッシュのライフサイクル分離 | 完了（[結果メモ](archive/2026-12-26-43-fix-onnx-model-verify-and-plan-cache-lifecycle-results.md)） |
 
 ### ラウンド 2（8 件・完了）
 
