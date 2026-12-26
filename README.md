@@ -84,6 +84,8 @@ fn restore_example(img: &DynamicImage, model_dir: &std::path::Path) -> Result<Dy
 
 `RestorationResult::used_mask` は実際にブレンドへ使われた文字マスク（`Option<GrayImage>`）を返します。`TextPrioritized` は使用マスク、`CustomMask` は渡したマスク、`FullPage` / `Original` / 安全フォールバック時は `None` です。CLI/GUI のプレビューもこの値を再利用するため、表示されるマスクと復元に使われたマスクが一致します。
 
+ONNX モデルの検証は `Restorer` 内で初回解決時に 1 回だけ行われ、検証済みバイト列（`Arc<Vec<u8>>`）がセッションに固定されます。以降のページはファイルを再読込・再ハッシュせず、検証済みモデルと最適化プラン（`sha256` + `tile_size` + `scale` ごとに単一フライトで構築）を再利用します。同じ `Restorer` セッション中に元ファイルが差し替えられても検証済みバイト列を使い続けます（新しい `Restorer` では再検証されます）。`ModelManifest::to_model_spec_in_dir` / `to_model_spec_from_bytes` は検証済みバイト列を `ModelSource::VerifiedBytes` として返すため、`Restorer` 側で再読込・再ハッシュしません。
+
 ### 公式 v0.1.0 モデル資産（クレート tarball 外・別配布）
 
 学習済み ONNX モデルは Git や crates.io tarball に含まれません。`crates/doc-restoration/manifest.json` に固定 URL・サイズ・SHA-256 を記録し、GitHub Release `v0.1.0` から別配布します（ライセンス: `MIT OR Apache-2.0`）。

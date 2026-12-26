@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use image::{DynamicImage, GrayImage};
@@ -124,8 +125,10 @@ impl ClassicalConfig {
 pub enum ModelSource {
     /// Path to a `.onnx` file or a directory containing `model.onnx`.
     Path(PathBuf),
-    /// In-memory ONNX bytes.
-    Bytes(Vec<u8>),
+    /// In-memory ONNX bytes that still need size/SHA-256 verification on resolve.
+    Bytes(Arc<Vec<u8>>),
+    /// Bytes already verified against a manifest digest (no re-read or re-hash on resolve).
+    VerifiedBytes { bytes: Arc<Vec<u8>>, sha256: String },
 }
 
 /// Specification of a local ONNX restoration/super-resolution model.
@@ -155,7 +158,7 @@ impl ModelSpec {
 
     pub fn from_bytes(bytes: Vec<u8>, scale: ScaleMode) -> Self {
         Self {
-            source: ModelSource::Bytes(bytes),
+            source: ModelSource::Bytes(Arc::new(bytes)),
             expected_sha256: None,
             scale,
             tile_size: 256,
@@ -164,6 +167,25 @@ impl ModelSpec {
     }
 
     pub fn validate(&self) -> Result<(), RestorationError> {
+        if let ModelSource::VerifiedBytes { bytes, sha256 } = &self.source {
+            if bytes.is_empty() {
+                return Err(RestorationError::ModelLoadError(
+                    "model bytes are empty".to_string(),
+                ));
+            }
+            if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(RestorationError::ModelLoadError(
+                    "verified model sha256 must be a 64-character hexadecimal string".to_string(),
+                ));
+            }
+            if let Some(expected) = &self.expected_sha256 {
+                if !sha256.eq_ignore_ascii_case(expected) {
+                    return Err(RestorationError::ModelLoadError(format!(
+                        "SHA-256 mismatch: expected {expected}, got {sha256}"
+                    )));
+                }
+            }
+        }
         match validate_tile_overlap(self.tile_size, self.overlap) {
             Ok(()) => {}
             Err(TilingError::TileTooSmall { tile_size }) => {

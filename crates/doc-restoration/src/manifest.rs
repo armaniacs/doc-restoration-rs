@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -247,10 +248,15 @@ impl ModelEntry {
             ))
         })?;
         self.verify_bytes(&bytes)?;
+        let digest = self.sha256.to_ascii_lowercase();
 
+        // Keep the verified bytes so Restorer can reuse them without rereading or rehashing.
         Ok(ModelSpec {
-            source: ModelSource::Path(resolved),
-            expected_sha256: Some(self.sha256.to_ascii_lowercase()),
+            source: ModelSource::VerifiedBytes {
+                bytes: Arc::new(bytes),
+                sha256: digest.clone(),
+            },
+            expected_sha256: Some(digest),
             scale: self.scale,
             tile_size: self.tile_size,
             overlap: self.overlap,
@@ -262,10 +268,14 @@ impl ModelEntry {
         self.validate()?;
         self.ensure_current_crate_compatible()?;
         self.verify_bytes(&bytes)?;
+        let digest = self.sha256.to_ascii_lowercase();
 
         Ok(ModelSpec {
-            source: ModelSource::Bytes(bytes),
-            expected_sha256: Some(self.sha256.to_ascii_lowercase()),
+            source: ModelSource::VerifiedBytes {
+                bytes: Arc::new(bytes),
+                sha256: digest.clone(),
+            },
+            expected_sha256: Some(digest),
             scale: self.scale,
             tile_size: self.tile_size,
             overlap: self.overlap,
@@ -471,9 +481,9 @@ mod tests {
         assert!(entry.to_model_spec_in_dir(&dir).is_err());
         assert!(entry.to_model_spec_from_bytes(tampered).is_err());
 
-        // In-memory valid payload succeeds.
+        // In-memory valid payload succeeds and carries already-verified bytes.
         let mem_spec = entry.to_model_spec_from_bytes(payload).unwrap();
-        assert!(matches!(mem_spec.source, ModelSource::Bytes(_)));
+        assert!(matches!(mem_spec.source, ModelSource::VerifiedBytes { .. }));
 
         let _ = fs::remove_dir_all(&dir);
     }
