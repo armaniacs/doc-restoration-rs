@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 - `RestorationResult::used_mask: Option<GrayImage>` exposes the text soft mask actually used for blending (`TextPrioritized` / `CustomMask`; `None` for `FullPage`, `Original`, and safe fallback). CLI/GUI previews now reuse this mask instead of re-estimating from the raw image, so the displayed overlay matches the despeckled input used by restoration (PBI-39).
 
@@ -19,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking Changes
 - `RestorationResult` adds `used_mask`. Callers constructing `RestorationResult` literals must specify it (or consume results via `Restorer`). GUI mask overlay is no longer shown for `FullPage` or `Original` previews because no blend mask was used.
 - `ModelSource::Bytes` now stores `Arc<Vec<u8>>` (still constructed via `ModelSpec::from_bytes(Vec<u8>, ...)`), and a new `ModelSource::VerifiedBytes { bytes, sha256 }` variant represents manifest-verified model bytes. `Restorer` session behavior is pinned: after a model is first resolved, replacing the file on disk does not affect that `Restorer` instance (create a new `Restorer` to re-verify new files).
+
+### Notes
+- A4 150 DPI benchmark and v0.2.0 comparison: [docs/eval/2026-12-26-v0.3.0-eval-and-bench.md](docs/eval/2026-12-26-v0.3.0-eval-and-bench.md). Official `v0.1.0` ONNX models and `crates/doc-restoration/manifest.json` are unchanged (crate-only patch line release, model `min_crate_version` remains `0.1.0`).
 
 ## [0.2.0] - 2026-12-25
 

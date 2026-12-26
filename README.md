@@ -2,7 +2,7 @@
 
 スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
-> 現在のステータス: **`v0.2.0` 公開済み（crates.io `doc-restoration = "=0.2.0"`・GitHub Release `v0.2.0` / 公式モデル `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`（図版保護つき印刷向け紙地白化 `BackgroundPolicy::WhitenPaper` 既定）、CLI `doc-restoration-cli`（`--no-whiten-bg`）、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。リリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
+> 現在のステータス: **`v0.3.0` 公開済み（crates.io `doc-restoration = "=0.3.0"`・GitHub Release `v0.3.0` / 公式モデル `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`（図版保護つき印刷向け紙地白化 `BackgroundPolicy::WhitenPaper` 既定）、CLI `doc-restoration-cli`（`--no-whiten-bg`）、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。v0.3.0 では実使用マスクの公開（`RestorationResult::used_mask`）、PDF 文書セッション、GUI プレビューのバイト予算キャッシュ、ONNX モデル検証のセッション固定と単一フライト化を追加しました。リリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
 
 ## 目的と方針
 
@@ -24,6 +24,7 @@
 
 - [人間目視主軸・文字優先・CLI/GUI 同梱 設計書（2026-12-23・現行正本）](docs/superpowers/specs/2026-12-23-human-centric-text-first-restoration-design.md)
 - [`pdfukei` 連携ガイド（exact pin / モデルストア分離）](docs/pdfukei-integration.md)
+- [v0.3.0 評価・ベンチマーク記録（A4 150 DPI 実測・内部改善）](docs/eval/2026-12-26-v0.3.0-eval-and-bench.md)
 - [v0.2.0 評価・ベンチマーク記録（紙地白化・A4 150 DPI 実測）](docs/eval/2026-12-25-v0.2.0-eval-and-bench.md)
 - [v0.1.0 評価・ベンチマーク記録（`--unseal-test` / A4 150 DPI 基準）](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md)
 - [v0.2.0-rc マルチスケール 2x 候補評価（v0.3.0 候補・未昇格）](docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md)
@@ -48,7 +49,7 @@
 
 ```toml
 [dependencies]
-doc-restoration = "=0.2.0"
+doc-restoration = "=0.3.0"
 ```
 
 ```rust
@@ -92,11 +93,11 @@ ONNX モデルの検証は `Restorer` 内で初回解決時に 1 回だけ行わ
 
 | model id | ファイル名 | 倍率 | tile | サイズ (B) | 推奨領域 | A4 150 DPI 中央値 (M1) | max RSS |
 | --- | --- | --- | ---: | ---: | --- | ---: | ---: |
-| `text-first-1x-aux-v0.1.0` | `doc-restoration-1x-auxmask-v0.1.0.onnx` | `X1` | 256 | 725,538 | `full-page` | 3036.3 ms (`fp`) / 3150.9 ms (`tf`) | 313 MB |
-| `text-first-2x-t128-v0.1.0` | `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` | `X2` | 128 | 567,351 | `text-first` | 981.4 ms (`fp`) / 1070.8 ms (`tf`) | 201 MB |
-| `text-first-2x-t256-v0.1.0` | `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` | `X2` | 256 | 567,379 | `text-first` | 1099.1 ms (`tf`) | 275 MB |
+| `text-first-1x-aux-v0.1.0` | `doc-restoration-1x-auxmask-v0.1.0.onnx` | `X1` | 256 | 725,538 | `full-page` | 3005.5 ms (`fp`) / 3137.8 ms (`tf`) | 308 MB |
+| `text-first-2x-t128-v0.1.0` | `doc-restoration-2x-textfirst-t128-v0.1.0.onnx` | `X2` | 128 | 567,351 | `text-first` | 979.3 ms (`fp`) / 1085.7 ms (`tf`) | 198 MB |
+| `text-first-2x-t256-v0.1.0` | `doc-restoration-2x-textfirst-t256-v0.1.0.onnx` | `X2` | 256 | 567,379 | `text-first` | 1112.7 ms (`tf`) | 286 MB |
 
-上表は `v0.2.0` 既定（`BackgroundPolicy::WhitenPaper`）の実測値です（`--no-whiten-bg` / `KeepOriginal` 指定時は `v0.1.0` 基準 `2833.9 ms` / `919.2 ms` と同等）。詳細・再現コマンド・`--unseal-test` 評価・制限は [docs/eval/2026-12-25-v0.2.0-eval-and-bench.md](docs/eval/2026-12-25-v0.2.0-eval-and-bench.md) および [docs/eval/2026-12-24-v0.1.0-eval-and-bench.md](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) を参照してください。
+上表は `v0.3.0` 既定（`BackgroundPolicy::WhitenPaper`）の Apple M1 / 16 GB RAM での実測値です（2 セッション平均、`warmup` 1 回 + `runs=3` 中央値）。詳細・再現コマンド・`v0.2.0` 比較・制限は [docs/eval/2026-12-26-v0.3.0-eval-and-bench.md](docs/eval/2026-12-26-v0.3.0-eval-and-bench.md)、[docs/eval/2026-12-25-v0.2.0-eval-and-bench.md](docs/eval/2026-12-25-v0.2.0-eval-and-bench.md) および [docs/eval/2026-12-24-v0.1.0-eval-and-bench.md](docs/eval/2026-12-24-v0.1.0-eval-and-bench.md) を参照してください。
 
 ### 既知の制限
 
@@ -117,7 +118,7 @@ ONNX モデルの検証は `Restorer` 内で初回解決時に 1 回だけ行わ
 6. **PBI-26（`pdfukei` 側・`pdfukei` 0.10.0 以降）**: `pdfukei` の独立ライブラリ依存・統合
 7. **任意**: **PBI-33**（推論バックエンド比較、低優先）、**PBI-27**（研究成果の発信、ON HOLD）
 
-### 次期目標（v0.3.0 候補）
+### 次期目標（次期モデル候補）
 
 - 未昇格の `v0.2.0-rc` マルチスケール 2x 候補（[docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md](docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md)）の目視判定と、保護領域 PSNR・網掛け粒状感を両立させる再学習
 - `hal-utokyo/Manga109-s` 承認取得後のゼロショット外部ベンチマーク実測（PBI-38 継続）

@@ -58,6 +58,8 @@ struct SingleImageRef {
 #[cfg(test)]
 static PDF_SESSION_OPEN_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static PDF_SESSION_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 pub(crate) fn pdf_session_open_count() -> usize {
@@ -686,6 +688,7 @@ mod tests {
 
     #[test]
     fn pdf_session_caches_bytes_for_hayro_fallback_across_pages() {
+        let _guard = PDF_SESSION_TEST_LOCK.lock().unwrap();
         let dir = tempdir().unwrap();
         let path = dir.path().join("vector.pdf");
         tiny_vector_pdf(&path, 2);
@@ -707,6 +710,7 @@ mod tests {
 
     #[test]
     fn pdf_session_parses_document_once_across_info_and_pages() {
+        let _guard = PDF_SESSION_TEST_LOCK.lock().unwrap();
         let dir = tempdir().unwrap();
         let path = dir.path().join("two.pdf");
         tiny_pdf(&path, 2);
