@@ -1,4 +1,4 @@
-# `pdfukei` 連携ガイド（`doc-restoration = "=0.2.0"`）
+# `pdfukei` 連携ガイド（`doc-restoration = "=0.3.0"`）
 
 本書は、外部 Rust アプリケーション（特に `pdfukei` 0.10.0 以降）が、独立クレート `doc-restoration` を純 Rust・オフライン既定・モデルストア分離のまま安全に利用するための手順をまとめます。`pdfukei` 0.9.9 では導入しません。
 
@@ -10,7 +10,7 @@
 
 ```toml
 [dependencies]
-doc-restoration = "=0.2.0"
+doc-restoration = "=0.3.0"
 ```
 
 - `ort` / `onnxruntime` / `opencv` などのネイティブ推論ランタイム feature は提供していません（既定・任意ともに純 Rust）。`pdfukei` の `tests/guards/architecture_guard.rs` と整合します。
@@ -19,7 +19,7 @@ doc-restoration = "=0.2.0"
 
 ```toml
 [dependencies]
-doc-restoration = { version = "=0.2.0", default-features = false }
+doc-restoration = { version = "=0.3.0", default-features = false }
 ```
 
 ## 2. モデルストア分離と SHA-256 検証
@@ -120,6 +120,6 @@ impl DocRestorationAdapter {
 
 - [x] オーナーによる GitHub Release `v0.1.0` への 3 ONNX + `SHA256SUMS.txt` アップロード完了（[`docs/release-checklist.md`](release-checklist.md)）
 - [x] オーナーによる crates.io への `doc-restoration = "=0.2.0"` publish 完了（GitHub Release `v0.2.0` 作成済み・公式モデル `v0.1.0` 互換）
-- [ ] `pdfukei` 側で `doc-restoration = "=0.2.0"` を追加し、`orono_model_store.rs` と同型のモデルストアを実装
+- [ ] `pdfukei` 側で `doc-restoration = "=0.3.0"` を追加し、`orono_model_store.rs` と同型のモデルストアを実装
 - [ ] `pdfukei` 側で `RUSTC_WRAPPER="" make ci`（`architecture_guard.rs` を含む）および GUI 変更時は `make e2e-app` が全緑
-- [ ] 評価結果と制約の確認: [`docs/eval/2026-12-25-v0.2.0-eval-and-bench.md`](eval/2026-12-25-v0.2.0-eval-and-bench.md) / [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](eval/2026-12-24-v0.1.0-eval-and-bench.md)
+- [ ] 評価結果と制約の確認: [`docs/eval/2026-12-26-v0.3.0-eval-and-bench.md`](eval/2026-12-26-v0.3.0-eval-and-bench.md) / [`docs/eval/2026-12-25-v0.2.0-eval-and-bench.md`](eval/2026-12-25-v0.2.0-eval-and-bench.md) / [`docs/eval/2026-12-24-v0.1.0-eval-and-bench.md`](eval/2026-12-24-v0.1.0-eval-and-bench.md)

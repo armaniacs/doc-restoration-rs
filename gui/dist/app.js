@@ -603,7 +603,7 @@ async function init() {
     const version = await invoke("get_app_version");
     el("app-version").textContent = `v${version}`;
   } catch {
-    el("app-version").textContent = "v0.2.0";
+    el("app-version").textContent = "v0.3.0";
   }
 
   el("btn-open").addEventListener("click", pickAndAddFiles);
