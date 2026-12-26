@@ -442,7 +442,7 @@ fn sanitize_label(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pdf::{pdf_session_open_count, reset_pdf_session_open_count};
+    use crate::pdf::{pdf_session_open_count, reset_pdf_session_open_count, PDF_SESSION_TEST_LOCK};
     use image::Rgb;
     use tempfile::tempdir;
 
@@ -459,6 +459,7 @@ mod tests {
 
     #[test]
     fn input_document_reuses_session_across_pages() {
+        let _guard = PDF_SESSION_TEST_LOCK.lock().unwrap();
         let dir = tempdir().unwrap();
         let path = dir.path().join("two.pdf");
         write_two_page_pdf(&path);
@@ -478,6 +479,7 @@ mod tests {
 
     #[test]
     fn restore_file_opens_pdf_session_once_for_multiple_pages() {
+        let _guard = PDF_SESSION_TEST_LOCK.lock().unwrap();
         let dir = tempdir().unwrap();
         let input = dir.path().join("two.pdf");
         let output = dir.path().join("out.pdf");
