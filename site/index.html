@@ -57,19 +57,19 @@
     </section>
 
     <section id="results">
-      <h2>公式モデル（v0.1.0）と v0.3.0 実測</h2>
-      <p>実スキャン目視確認で <code>go</code> 承認された公式 1x/2x ONNX モデル（<code>MIT OR Apache-2.0</code>、GitHub Release <code>v0.1.0</code> 配布・<code>v0.3.0</code> 互換）と、Apple M1（16 GB RAM）・<code>--release</code> 純 Rust <code>Restorer</code>（<code>v0.3.0</code> 既定・紙地白化 ON）での A4 150 DPI 計測値です。</p>
+      <h2>公式モデル（v0.1.0）と v0.4.0 実測</h2>
+      <p>実スキャン目視確認で <code>go</code> 承認された公式 1x/2x ONNX モデル（<code>MIT OR Apache-2.0</code>、GitHub Release <code>v0.1.0</code> 配布・SHA-256 検証済み）と、Apple M1（16 GB RAM）・<code>--release</code> 純 Rust <code>Restorer</code>（<code>v0.4.0</code> 既定・紙地白化 ON、<code>threads=1</code>）での A4 150 DPI 計測値です。</p>
       <div class="table-scroll">
         <table>
           <thead><tr><th>model id</th><th>倍率</th><th>tile</th><th>サイズ</th><th>推奨領域</th><th>A4 150 DPI 中央値</th><th>max RSS</th></tr></thead>
           <tbody>
-            <tr><td><code>text-first-1x-aux-v0.1.0</code></td><td>1x</td><td>256</td><td>725,538 B</td><td><code>full-page</code></td><td>3005.5 ms (<code>fp</code>) / 3137.8 ms (<code>tf</code>)</td><td>308 MB</td></tr>
-            <tr><td><code>text-first-2x-t128-v0.1.0</code></td><td>2x</td><td>128</td><td>567,351 B</td><td><code>text-first</code></td><td>979.3 ms (<code>fp</code>) / 1085.7 ms (<code>tf</code>)</td><td>198 MB</td></tr>
-            <tr><td><code>text-first-2x-t256-v0.1.0</code></td><td>2x</td><td>256</td><td>567,379 B</td><td><code>text-first</code></td><td>1112.7 ms (<code>tf</code>)</td><td>286 MB</td></tr>
+            <tr><td><code>text-first-1x-aux-v0.1.0</code></td><td>1x</td><td>256</td><td>725,538 B</td><td><code>full-page</code></td><td>2929.9 ms (<code>fp</code>) / 2986.6 ms (<code>tf</code>)</td><td>280.9 MB</td></tr>
+            <tr><td><code>text-first-2x-t128-v0.1.0</code></td><td>2x</td><td>128</td><td>567,351 B</td><td><code>text-first</code></td><td>907.5 ms (<code>fp</code>) / 1005.5 ms (<code>tf</code>)</td><td>182.8 MB</td></tr>
+            <tr><td><code>text-first-2x-t256-v0.1.0</code></td><td>2x</td><td>256</td><td>567,379 B</td><td><code>text-first</code></td><td>1045.4 ms (<code>tf</code>)</td><td>255.2 MB</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="note"><code>--no-whiten-bg</code>（<code>KeepOriginal</code>）指定時は <code>v0.1.0</code> 基準（<code>1x-aux fp</code> 2833.9 ms / <code>2x-t128 fp</code> 919.2 ms）と同等です。</p>
+      <p class="note">2026-12-30 実測（<code>v0.3.0</code> と同日交互対面実行、<code>threads=1</code>）: ONNX モデル経路は全ターゲットで 3〜8% 短縮（例: 2x-t128 <code>fp</code> 988.0 -&gt; 907.5 ms、1x <code>fp</code> 3,031.8 -&gt; 2,929.9 ms）、max RSS も 2x-t256 で -16.0 MB など全ターゲットで低減。タイル並列化は出力が bit 一致することを回帰テストで確認済みです。詳細は<a href="perf-v0.4.0.html">高速化レポート</a>を参照してください。</p>
       <div class="cta-row">
         <a class="btn" href="perf-v0.4.0.html">v0.4.0 高速化レポート: classical 1x/2x が 4.6 倍、300dpi で最大 6.3 倍</a>
         <a class="btn-secondary" href="eval.html">グラフ付き評価・ベンチ記事を読む</a>

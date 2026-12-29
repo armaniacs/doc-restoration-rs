@@ -157,7 +157,7 @@
           </table>
         </div>
 
-        <h3>最大常駐メモリ（max RSS）</h3>
+        <h3>最大常駐メモリ（max RSS、classical 経路）</h3>
         <div class="table-scroll">
           <table>
             <thead><tr><th>ターゲット</th><th>v0.3.0</th><th>v0.4.0</th><th>差</th></tr></thead>
@@ -168,6 +168,22 @@
           </table>
         </div>
         <p class="note">1x の増分はバンド局所バッファの導入分、2x の減分は <code>image</code> クレートの逐次リサイズ廃止によるものです。いずれも実用上はほぼ変化ありません。</p>
+
+        <h3>ONNX モデル経路（threads=1、2026-12-30 実測）</h3>
+        <p>公式 ONNX モデル（凍結 <code>v0.1.0</code> の 3 本、SHA-256 検証済み・モデル自体は変更なし）を使うモデル経路も、v0.4.0 でタイル推論が bit-exact のまま並列化されました。<code>threads=1</code> 固定の同条件交互対面実測で、全ターゲットが 3〜8% 短縮、max RSS も低減しています。</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>ターゲット（モデル / 領域）</th><th>v0.3.0 中央値</th><th>v0.4.0 中央値</th><th>短縮率</th><th>max RSS 差</th></tr></thead>
+            <tbody>
+              <tr><td>2x-t128 / full-page</td><td>988.0 ms</td><td>907.5 ms</td><td><strong>-8.1%</strong></td><td>-8.5 MB</td></tr>
+              <tr><td>2x-t128 / text-first</td><td>1,079.9 ms</td><td>1,005.5 ms</td><td><strong>-6.9%</strong></td><td>-4.2 MB</td></tr>
+              <tr><td>2x-t256 / text-first</td><td>1,109.3 ms</td><td>1,045.4 ms</td><td><strong>-5.8%</strong></td><td>-16.0 MB</td></tr>
+              <tr><td>1x-aux / full-page</td><td>3,031.8 ms</td><td>2,929.9 ms</td><td><strong>-3.4%</strong></td><td>-7.5 MB</td></tr>
+              <tr><td>1x-aux / text-first</td><td>3,121.0 ms</td><td>2,986.6 ms</td><td><strong>-4.3%</strong></td><td>-9.8 MB</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">各ターゲット 4 ラウンド × runs=4 のラウンド中央値の中央値。max RSS は <code>/usr/bin/time -l</code> の 2 セッション平均。タイル並列化の出力は v0.3.0 と bit 一致（回帰テスト済み）です。</p>
       </section>
 
       <section id="how" class="guide-section">
@@ -178,6 +194,7 @@
           <li><strong>縦方向 box blur の行バンド並列化</strong>: 各 256 行バンドがバンド先頭でスライディング窓和を再シードするため、逐次と同一の要素列を計算できます。</li>
           <li><strong>2x 拡大とマスク補間を自前実装に</strong>: <code>image</code> クレートの単一スレッド <code>resize</code>（CatmullRom / Triangle）を、tap 重み事前計算つきの Catmull-Rom 2x 分離畳み込みとインライン双線形サンプリングに置換。2x の短縮の主体です。</li>
           <li><strong>粒度の小さい並列化</strong>: 粗視化グリッド集計、ハルフトーン核変換、マスク最終縮約も行バンド並列に。</li>
+          <li><strong>ONNX タイル推論の並列化</strong>: 公式モデル経路のタイル処理も bit-exact のまま並列化しました（モデル自体は v0.1.0 凍結品から変更なし）。<code>threads=1</code> 同条件の対面実測で 3〜8% 短縮、max RSS も全ターゲットで低減しています（上表参照）。</li>
           <li><strong>v0.3.0 の classical 経路は実質逐次</strong>でした（threads=0 と threads=1 が 405.6 ms 対 408.0 ms で同程度）。v0.4.0 は同一出力のまま行バンド並列でスケールし、逐次での 1.4 倍に並列効果が上乗せされます。画素数が 4 倍になると v0.4.0 の実行時間はほぼ 4 倍（線形）に対し、v0.3.0 は 5.6 倍に劣化していたのが、300dpi で 6.3 倍の差として現れます。</li>
         </ul>
       </section>
@@ -189,6 +206,7 @@
           <li><strong>交互実行（ABBA 方式）</strong>: 各ラウンドで v0.3.0 -&gt; v0.4.0 と v0.4.0 -&gt; v0.3.0 の実行順を反転し、定常的な背景負荷の影響を相殺。150dpi は 6 ラウンド（各 runs=9）、300dpi は 4 ラウンド（各 runs=5）、逐次は 3 ラウンド（各 runs=5）。各実行は warmup 1 回 + 指定回数の中央値</li>
           <li><strong>採用値</strong>: ラウンド中央値の中央値。ラウンド別ばらつき（例: 150dpi 1x は v0.3.0 405.4〜409.6 ms / v0.4.0 87.3〜92.6 ms）を含む全生データ 52 レコードを <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-29-v0.4.0-throughput-vs-v0.3.0-raw.jsonl">docs/eval/2026-12-29-v0.4.0-throughput-vs-v0.3.0-raw.jsonl</a> に保存</li>
           <li><strong>環境</strong>: Apple M1（arm64、8 論理コア）、16 GB RAM、<code>rustc 1.101.0</code>、<code>--release</code>。測定期間中、無関係な常駐プロセスによる背景負荷（load avg 3.4〜5.2）があり、絶対値は静穏環境より数%程度遅い可能性があります。両バージョンが同一条件で交互に走るため、相対比較（倍率）は頑健です</li>
+          <li><strong>ONNX モデル経路（2026-12-30 追加実測）</strong>: 凍結 v0.1.0 モデル 3 本（SHA-256 検証済み）を <code>threads=1</code>・交互 4 ラウンド（各 runs=4）で対戦。生データ 40 レコードは <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-30-onnx-throughput-vs-v0.3.0-raw.jsonl">docs/eval/2026-12-30-onnx-throughput-vs-v0.3.0-raw.jsonl</a> に保存</li>
         </ul>
         <pre><code># v0.3.0 を worktree に取り出してビルド
 git worktree add ../docrestoration-bench-v030 v0.3.0
