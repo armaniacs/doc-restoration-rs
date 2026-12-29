@@ -358,10 +358,16 @@ pub(crate) fn analyze_paper_and_protection(
     let p_color_dil = dilate_max_f32(&p_color_raw, w, h, 1);
     let p_color_blur = box_blur_f32(&p_color_dil, w, h, 1);
 
-    let ht_core: Vec<f32> = halftone_guard
-        .iter()
-        .map(|&v| if v { 1.0 } else { 0.0 })
-        .collect();
+    let ht_core: Vec<f32> = {
+        let mut core_f32 = vec![0.0f32; total];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut core_f32, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                *slot = if halftone_guard[y0 * w + i] { 1.0 } else { 0.0 };
+            }
+        });
+        core_f32
+    };
     let ht_halo = if ht_core.iter().any(|&v| v > 0.0) {
         let exp = dilate_max_f32(&ht_core, w, h, 1);
         box_blur_f32(&exp, w, h, 2)
@@ -375,43 +381,73 @@ pub(crate) fn analyze_paper_and_protection(
     let ch = ((h as f32 / down).round() as usize).clamp(8, h);
     let ctotal = cw * ch;
 
-    let mut luma_c = vec![0.0f32; ctotal];
-    let mut chroma_c = vec![0.0f32; ctotal];
-    let mut ink_frac_c = vec![0.0f32; ctotal];
-    let mut halftone_c = vec![false; ctotal];
-    for cy in 0..ch {
-        let y0 = cy * h / ch;
-        let y1 = ((cy + 1) * h / ch).max(y0 + 1).min(h);
-        for cx in 0..cw {
-            let x0 = cx * w / cw;
-            let x1 = ((cx + 1) * w / cw).max(x0 + 1).min(w);
-            let mut sum_l = 0.0f32;
-            let mut sum_c = 0.0f32;
-            let mut ink_cnt = 0usize;
-            let mut ht_any = false;
-            let mut n = 0usize;
-            for y in y0..y1 {
-                let row = y * w;
-                for x in x0..x1 {
-                    let i = row + x;
-                    sum_l += lumas[i];
-                    sum_c += chroma_1x[i];
-                    if local_bg_1x[i] - lumas[i] >= 0.24 {
-                        ink_cnt += 1;
+    // One coarse cell per element: each cell sums a fixed pixel range in
+    // row-major order, so per-cell accumulation is independent of scheduling
+    // and the reduction stays bit-identical to the sequential double loop. The
+    // cells partition the image, so results do not depend on the banding.
+    #[derive(Clone, Copy)]
+    struct CoarseCell {
+        luma: f32,
+        chroma: f32,
+        ink_frac: f32,
+        halftone: bool,
+    }
+    let mut cells = vec![
+        CoarseCell {
+            luma: 0.0,
+            chroma: 0.0,
+            ink_frac: 0.0,
+            halftone: false,
+        };
+        ctotal
+    ];
+    crate::parallel::map_row_bands_min(&mut cells, cw, total, |cy0, band| {
+        let cell_rows = band.len() / cw;
+        for cy in cy0..cy0 + cell_rows {
+            let y0 = cy * h / ch;
+            let y1 = ((cy + 1) * h / ch).max(y0 + 1).min(h);
+            for cx in 0..cw {
+                let x0 = cx * w / cw;
+                let x1 = ((cx + 1) * w / cw).max(x0 + 1).min(w);
+                let mut sum_l = 0.0f32;
+                let mut sum_c = 0.0f32;
+                let mut ink_cnt = 0usize;
+                let mut ht_any = false;
+                let mut n = 0usize;
+                for y in y0..y1 {
+                    let row = y * w;
+                    for x in x0..x1 {
+                        let i = row + x;
+                        sum_l += lumas[i];
+                        sum_c += chroma_1x[i];
+                        if local_bg_1x[i] - lumas[i] >= 0.24 {
+                            ink_cnt += 1;
+                        }
+                        if halftone_guard[i] {
+                            ht_any = true;
+                        }
+                        n += 1;
                     }
-                    if halftone_guard[i] {
-                        ht_any = true;
-                    }
-                    n += 1;
                 }
+                let inv = 1.0 / n as f32;
+                band[(cy - cy0) * cw + cx] = CoarseCell {
+                    luma: sum_l * inv,
+                    chroma: sum_c * inv,
+                    ink_frac: ink_cnt as f32 * inv,
+                    halftone: ht_any,
+                };
             }
-            let ci = cy * cw + cx;
-            let inv = 1.0 / n as f32;
-            luma_c[ci] = sum_l * inv;
-            chroma_c[ci] = sum_c * inv;
-            ink_frac_c[ci] = ink_cnt as f32 * inv;
-            halftone_c[ci] = ht_any;
         }
+    });
+    let mut luma_c = Vec::with_capacity(ctotal);
+    let mut chroma_c = Vec::with_capacity(ctotal);
+    let mut ink_frac_c = Vec::with_capacity(ctotal);
+    let mut halftone_c = Vec::with_capacity(ctotal);
+    for cell in &cells {
+        luma_c.push(cell.luma);
+        chroma_c.push(cell.chroma);
+        ink_frac_c.push(cell.ink_frac);
+        halftone_c.push(cell.halftone);
     }
 
     let luma_smooth_c = box_blur_f32(&luma_c, cw, ch, 1);

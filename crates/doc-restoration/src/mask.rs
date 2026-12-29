@@ -1,5 +1,4 @@
-use image::imageops::{resize, FilterType};
-use image::{GrayImage, Luma, RgbImage};
+use image::{GrayImage, RgbImage};
 
 use crate::classical::{
     box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, filter_isolated_binary_specks, rgb_luma,
@@ -209,24 +208,35 @@ pub(crate) fn estimate_text_mask_with_halftone(
     let halo = box_blur_f32(&expanded, w, h, cfg.feather_radius);
 
     let mut mask = GrayImage::new(w_u32, h_u32);
+    // Point-wise per pixel write with a per-band (partial sum, high count)
+    // summary. The high count is integer so the fallback decision is exact
+    // under any banding; the mask pixels are bit-identical. Only the reported
+    // `mean_weight` combines the per-band partial sums in band order, which
+    // may round differently from one global sequential sum (v0.4.0).
+    let mask_raw: &mut [u8] = &mut mask;
+    let band_stats = crate::parallel::map_row_bands_summarize(mask_raw, w, |y0, band| {
+        let mut sum = 0.0f32;
+        let mut count_high = 0usize;
+        for (i, px) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            let clamped = if halftone_core[idx] {
+                0.0
+            } else {
+                core[idx].max(halo[idx]).clamp(0.0, 1.0)
+            };
+            sum += clamped;
+            if clamped >= 0.5 {
+                count_high += 1;
+            }
+            *px = (clamped * 255.0).round() as u8;
+        }
+        (sum, count_high)
+    });
     let mut sum = 0.0f32;
     let mut count_high = 0usize;
-    for (((&c, &h_val), &in_core), px) in core
-        .iter()
-        .zip(halo.iter())
-        .zip(halftone_core.iter())
-        .zip(mask.pixels_mut())
-    {
-        let clamped = if in_core {
-            0.0
-        } else {
-            c.max(h_val).clamp(0.0, 1.0)
-        };
-        sum += clamped;
-        if clamped >= 0.5 {
-            count_high += 1;
-        }
-        *px = Luma([(clamped * 255.0).round() as u8]);
+    for (partial_sum, partial_high) in band_stats {
+        sum += partial_sum;
+        count_high += partial_high;
     }
     let ratio = count_high as f32 / total as f32;
     if ratio < cfg.min_text_ratio {
@@ -254,24 +264,47 @@ pub(crate) fn estimate_text_mask_with_halftone(
 pub(crate) fn feather_blend(text_img: &RgbImage, bg_img: &RgbImage, mask: &GrayImage) -> RgbImage {
     let (w, h) = text_img.dimensions();
     debug_assert_eq!(bg_img.dimensions(), (w, h));
-    let owned_mask;
-    let aligned_mask = if mask.dimensions() == (w, h) {
-        mask
-    } else {
-        owned_mask = resize(mask, w, h, FilterType::Triangle);
-        &owned_mask
-    };
+    let aligned_mask = mask.dimensions() == (w, h);
+    let (mw, mh) = mask.dimensions();
+    let mask_w = mw as usize;
+    let mask_h = mh as usize;
 
     let mut out = RgbImage::new(w, h);
     // Point-wise per pixel: banding cannot change any result.
     let fg_raw = text_img.as_raw();
     let bg_raw = bg_img.as_raw();
-    let mask_raw = aligned_mask.as_raw();
+    let mask_raw = mask.as_raw();
     let out_raw: &mut [u8] = &mut out;
     crate::parallel::map_row_bands(out_raw, w as usize * 3, |y0, band| {
         for (i, slot) in band.chunks_exact_mut(3).enumerate() {
             let idx = y0 * w as usize + i;
-            let alpha = f32::from(mask_raw[idx]) / 255.0;
+            let alpha = if aligned_mask {
+                f32::from(mask_raw[idx]) / 255.0
+            } else {
+                // Bilinear sample of the smaller mask at the output pixel
+                // center (v0.4.0: replaces the image crate's Triangle resize;
+                // for integer 2x both reduce to the same 2-tap weights, and
+                // the per-pixel sample keeps the pass row-parallel).
+                let x = i % w as usize;
+                let y = y0 + i / w as usize;
+                let sx = ((x as f32 + 0.5) * mask_w as f32 / w as f32 - 0.5)
+                    .clamp(0.0, (mask_w - 1) as f32);
+                let sy = ((y as f32 + 0.5) * mask_h as f32 / h as f32 - 0.5)
+                    .clamp(0.0, (mask_h - 1) as f32);
+                let x0 = sx.floor() as usize;
+                let y0m = sy.floor() as usize;
+                let x1 = (x0 + 1).min(mask_w - 1);
+                let y1 = (y0m + 1).min(mask_h - 1);
+                let fx = sx - x0 as f32;
+                let fy = sy - y0m as f32;
+                let m00 = f32::from(mask_raw[y0m * mask_w + x0]);
+                let m01 = f32::from(mask_raw[y0m * mask_w + x1]);
+                let m10 = f32::from(mask_raw[y1 * mask_w + x0]);
+                let m11 = f32::from(mask_raw[y1 * mask_w + x1]);
+                let top = m00 + (m01 - m00) * fx;
+                let bottom = m10 + (m11 - m10) * fx;
+                (top + (bottom - top) * fy) / 255.0
+            };
             let inv = 1.0 - alpha;
             let r = (f32::from(fg_raw[idx * 3]) * alpha + f32::from(bg_raw[idx * 3]) * inv)
                 .clamp(0.0, 255.0);

@@ -117,7 +117,6 @@ impl Restorer {
         } else {
             None
         };
-
         let (mask_opt, mask_stats) = match &req.region {
             RegionPolicy::FullPage => (None, None),
             RegionPolicy::TextPrioritized(tcfg) => {
