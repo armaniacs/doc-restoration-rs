@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
 ### Fixed
 - GUI e2e smoke: the WKWebView smoke could report a watchdog-only timeout on a busy
   machine (both the app and its WebContent process sit idle at 0% CPU after the
