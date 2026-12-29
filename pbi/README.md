@@ -9,7 +9,7 @@
 | RICE | ファイル | 概要 | 種別 | 依存 | SP | 状態 |
 |---:|---|---|---|---|---:|---|
 | 参考 6.83 | [2026-12-20-27-backlog-optional-research-dissemination.md](2026-12-20-27-backlog-optional-research-dissemination.md) | 研究成果の発信（任意・学会発表／技術記事／論文ドラフト） | backlog | PBI-25 完了後・価値ある成果とオーナー希望がある場合のみ | 3 | 任意・ON HOLD（主シーケンス外） |
-| 参考 2.5 | [2026-12-29-44-backlog-dilate-vertical-pass-allocation.md](2026-12-29-44-backlog-dilate-vertical-pass-allocation.md) | dilate 縦方向パスのバンド毎リングバッファ確保の削減（2026-12-29 プロファイル残項目・着手時再評価） | backlog | なし | 2 | 未着手（2026-12-29 性能改善ラウンドの残項目として起票） |
+| 参考 2.5 | [2026-12-29-44-backlog-dilate-vertical-pass-allocation.md](2026-12-29-44-backlog-dilate-vertical-pass-allocation.md) | dilate 縦方向パスのバンド毎リングバッファ確保の削減（2026-12-29 プロファイル残項目・着手時再評価） | backlog | なし | 2 | 未着手・着手は Gate 1（GUI 実測）から（2026-12-29 深掘りで着手条件と候補 D を定義） |
 | 0.67 | [2026-12-20-33-backlog-inference-backend-comparison-spike.md](2026-12-20-33-backlog-inference-backend-comparison-spike.md) | 推論バックエンド比較スパイク（低優先） | backlog | PBI-23, PBI-28 | 3 | 任意・低優先 |
 
 ## 次期目標（次期モデル候補）
