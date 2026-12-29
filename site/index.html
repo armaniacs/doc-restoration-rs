@@ -20,6 +20,7 @@
         <a href="index.html" aria-current="page">概要</a>
         <a href="demo.html">比較デモ・GUI</a>
         <a href="eval.html">評価・ベンチ</a>
+        <a href="perf-v0.4.0.html">高速化レポート</a>
         <a href="https://crates.io/crates/doc-restoration">crates.io</a>
         <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a>
       </nav>
@@ -70,9 +71,10 @@
       </div>
       <p class="note"><code>--no-whiten-bg</code>（<code>KeepOriginal</code>）指定時は <code>v0.1.0</code> 基準（<code>1x-aux fp</code> 2833.9 ms / <code>2x-t128 fp</code> 919.2 ms）と同等です。</p>
       <div class="cta-row">
-        <a class="btn" href="eval.html">グラフ付き評価・ベンチ記事を読む</a>
-        <a class="btn-secondary" href="demo.html">ブラウザで画像を比較する</a>
+        <a class="btn" href="perf-v0.4.0.html">v0.4.0 高速化レポート: classical 1x/2x が 4.6 倍、300dpi で最大 6.3 倍</a>
+        <a class="btn-secondary" href="eval.html">グラフ付き評価・ベンチ記事を読む</a>
       </div>
+      <p class="note">2026-12-29 実測: <code>v0.4.0</code>（リリース準備済み）は古典パイプラインが <code>v0.3.0</code> 比で A4 150dpi 1x/2x 4.6 倍、A4 300dpi で最大 6.3 倍。逐次 <code>threads=1</code> も 1.4 倍です。詳細は<a href="perf-v0.4.0.html">高速化レポート</a>（測定方法・生データ付き）を参照してください。</p>
     </section>
 
     <section id="roadmap">

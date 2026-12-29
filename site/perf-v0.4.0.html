@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f1e9">
+  <title>doc-restoration | v0.4.0 高速化レポート（v0.3.0 比較実測）</title>
+  <meta name="description" content="doc-restoration v0.4.0 は古典パイプラインが v0.3.0 比で A4 150dpi 1x/2x 4.6 倍、300dpi で最大 6.3 倍高速化。Apple M1 実測の全データ・測定方法・再現手順を公開します。">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap-wide">
+      <a class="brand" href="index.html">doc-restoration</a>
+      <nav aria-label="主要">
+        <a href="index.html">概要</a>
+        <a href="demo.html">比較デモ・GUI</a>
+        <a href="eval.html">評価・ベンチ</a>
+        <a href="perf-v0.4.0.html" aria-current="page">高速化レポート</a>
+        <a href="https://crates.io/crates/doc-restoration">crates.io</a>
+        <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="guide-layout">
+    <aside class="guide-toc" aria-label="目次">
+      <p class="guide-toc-title">目次</p>
+      <ul>
+        <li><a href="#summary">1. 結論: 最大 6.3 倍速い</a></li>
+        <li><a href="#data">2. 実測データ（全ターゲット）</a></li>
+        <li><a href="#how">3. 何が速くなったのか</a></li>
+        <li><a href="#method">4. 測定方法と再現手順</a></li>
+        <li><a href="#caveats">5. 注意点</a></li>
+      </ul>
+    </aside>
+
+    <article class="guide-article">
+      <h1>v0.4.0 は v0.3.0 より最大 6.3 倍速い</h1>
+      <p class="guide-lead">古典パイプライン（畳み込み・マスク推定・脱スペック・紙地白化の一連の処理）を、git タグ <code>v0.3.0</code> と <code>v0.4.0</code> リリース候補で同一ハーネス・同一ページ画像・交互実行で正面比較しました。出力品質の不変条件を保ったまま、<strong>A4 150dpi の 1x / 2x 復元が 4.6 倍、300dpi では最大 6.3 倍</strong>速くなっています。</p>
+
+      <section id="summary" class="guide-section">
+        <h2>1. 結論</h2>
+        <div class="perf-metrics-grid" role="list" aria-label="主要な実測指標">
+          <div class="perf-metric" role="listitem">
+            <p class="perf-metric-value">4.6<span>倍</span></p>
+            <p class="perf-metric-label">classical 1x / 2x（A4 150dpi・並列）の中央値。1x 405.6 -&gt; 89.0 ms、2x 258.9 -&gt; 56.5 ms</p>
+          </div>
+          <div class="perf-metric" role="listitem">
+            <p class="perf-metric-value">6.3<span>倍</span></p>
+            <p class="perf-metric-label">classical 1x（A4 300dpi・並列）の中央値。2,259.3 -&gt; 359.3 ms（-84.1%）</p>
+          </div>
+          <div class="perf-metric" role="listitem">
+            <p class="perf-metric-value">-78<span>%</span></p>
+            <p class="perf-metric-label">150dpi 1x / 2x の処理時間短縮率（並列）。約 2.5 頁/秒 -&gt; 約 11 頁/秒相当</p>
+          </div>
+          <div class="perf-metric" role="listitem">
+            <p class="perf-metric-value">1.4<span>倍</span></p>
+            <p class="perf-metric-label">逐次（<code>threads=1</code>）でも 408.0 -&gt; 290.9 ms。アルゴリズム置換だけで効いている分</p>
+          </div>
+        </div>
+        <p>v0.4.0 では、dilate（最大値フィルタ）を van Herk / Gil-Werman ブロック分解に置き換え、連結成分ラベリングを union-find に置き換え、縦方向 box blur と 2x 拡大・マスク補間を自前の行並列実装に置き換えました。<code>threads=1</code> の完全逐次経路は従来どおり動作し、同一バージョン内では並列 / 逐次 / バッチの出力が bit 単位で一致します。</p>
+        <p class="note">v0.4.0 は 2026-12-29 時点でリリース準備完了（CHANGELOG 記載済み）、crates.io 公開は未です。ソースは <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub リポジトリ</a>を参照してください。</p>
+      </section>
+
+      <section id="data" class="guide-section">
+        <h2>2. 実測データ（全ターゲット）</h2>
+
+        <h3>A4 150dpi・並列実行（中央値、ms / 頁）</h3>
+        <div class="perf-chart" aria-label="v0.3.0 と v0.4.0 の A4 150dpi 並列実行時間">
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>1240x1754 / v0.3.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v030" style="--w: 100%"></div></div>
+            <span class="perf-bar-value">405.6 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>1240x1754 / v0.4.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v040" style="--w: 21.9%"></div></div>
+            <span class="perf-bar-value">89.0 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>620x877 -&gt; 1240x1754 / v0.3.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v030" style="--w: 63.8%"></div></div>
+            <span class="perf-bar-value">258.9 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>620x877 -&gt; 1240x1754 / v0.4.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v040" style="--w: 13.9%"></div></div>
+            <span class="perf-bar-value">56.5 ms</span>
+          </div>
+        </div>
+
+        <h3>A4 300dpi・並列実行（中央値、ms / 頁）</h3>
+        <div class="perf-chart" aria-label="v0.3.0 と v0.4.0 の A4 300dpi 並列実行時間">
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>2480x3508 / v0.3.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v030" style="--w: 100%"></div></div>
+            <span class="perf-bar-value">2,259.3 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>2480x3508 / v0.4.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v040" style="--w: 15.9%"></div></div>
+            <span class="perf-bar-value">359.3 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>1240x1754 -&gt; 2480x3508 / v0.3.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v030" style="--w: 49.8%"></div></div>
+            <span class="perf-bar-value">1,125.9 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>1240x1754 -&gt; 2480x3508 / v0.4.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v040" style="--w: 8.8%"></div></div>
+            <span class="perf-bar-value">198.5 ms</span>
+          </div>
+        </div>
+
+        <h3>逐次実行（<code>threads=1</code>、A4 150dpi・中央値）</h3>
+        <div class="perf-chart" aria-label="v0.3.0 と v0.4.0 の逐次実行時間">
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>threads=1 / v0.3.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v030" style="--w: 100%"></div></div>
+            <span class="perf-bar-value">408.0 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-1x <small>threads=1 / v0.4.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v040" style="--w: 71.3%"></div></div>
+            <span class="perf-bar-value">290.9 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>threads=1 / v0.3.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v030" style="--w: 65.0%"></div></div>
+            <span class="perf-bar-value">265.3 ms</span>
+          </div>
+          <div class="perf-bar-row">
+            <span class="perf-bar-label">classical-2x <small>threads=1 / v0.4.0</small></span>
+            <div class="perf-bar-track"><div class="perf-bar-fill is-v040" style="--w: 48.0%"></div></div>
+            <span class="perf-bar-value">196.0 ms</span>
+          </div>
+        </div>
+        <p class="note">濃い色 = v0.4.0、薄い色 = v0.3.0。2x の入力は出力の 1/4 面積（620x877 は A4 75dpi 相当）です。</p>
+
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>ターゲット</th><th>入力 -&gt; 出力</th><th>v0.3.0 中央値</th><th>v0.4.0 中央値</th><th>高速化</th><th>短縮率</th></tr></thead>
+            <tbody>
+              <tr><td>classical-1x 150dpi</td><td>1240x1754 -&gt; 1240x1754</td><td>405.61 ms</td><td>89.00 ms</td><td><strong>4.56x</strong></td><td>-78.1%</td></tr>
+              <tr><td>classical-2x 150dpi</td><td>620x877 -&gt; 1240x1754</td><td>258.89 ms</td><td>56.45 ms</td><td><strong>4.59x</strong></td><td>-78.2%</td></tr>
+              <tr><td>classical-1x 300dpi</td><td>2480x3508 -&gt; 2480x3508</td><td>2,259.30 ms</td><td>359.27 ms</td><td><strong>6.29x</strong></td><td>-84.1%</td></tr>
+              <tr><td>classical-2x 300dpi</td><td>1240x1754 -&gt; 2480x3508</td><td>1,125.86 ms</td><td>198.50 ms</td><td><strong>5.67x</strong></td><td>-82.4%</td></tr>
+              <tr><td>classical-1x 150dpi 逐次</td><td>1240x1754 / threads=1</td><td>407.98 ms</td><td>290.88 ms</td><td><strong>1.40x</strong></td><td>-28.7%</td></tr>
+              <tr><td>classical-2x 150dpi 逐次</td><td>620x877 / threads=1</td><td>265.31 ms</td><td>195.96 ms</td><td><strong>1.35x</strong></td><td>-26.1%</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>最大常駐メモリ（max RSS）</h3>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>ターゲット</th><th>v0.3.0</th><th>v0.4.0</th><th>差</th></tr></thead>
+            <tbody>
+              <tr><td>classical-1x 150dpi</td><td>166.1 MB</td><td>179.4 MB</td><td>+13.3 MB</td></tr>
+              <tr><td>classical-2x 150dpi</td><td>114.1 MB</td><td>100.2 MB</td><td>-13.9 MB</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">1x の増分はバンド局所バッファの導入分、2x の減分は <code>image</code> クレートの逐次リサイズ廃止によるものです。いずれも実用上はほぼ変化ありません。</p>
+      </section>
+
+      <section id="how" class="guide-section">
+        <h2>3. 何が速くなったのか</h2>
+        <ul>
+          <li><strong>dilate を van Herk / Gil-Werman ブロック分解に置換</strong>: 従来の deque 実装（画素ごとの境界分岐が支配的だった）を廃止し、prefix / suffix 最大値のブロック分解に。半径によらず単一経路になり、半径 28 などの大きなカーネルでも一定時間で動きます。縦パスはバンド内で融合し、補助平面の往復を削減。半径 3 以下はさらに直接カーネル化しました。</li>
+          <li><strong>連結成分ラベリングを union-find に置換</strong>: 脱スペック（点状ノイズ除去）とマスク種フィルタで使う BFS の逐次 flood fill を、横ラン結合 + 256 行バンド並列の union-find に置換。成分ごとの出力はマスクの純関数なので並列化しても結果は不変です。</li>
+          <li><strong>縦方向 box blur の行バンド並列化</strong>: 各 256 行バンドがバンド先頭でスライディング窓和を再シードするため、逐次と同一の要素列を計算できます。</li>
+          <li><strong>2x 拡大とマスク補間を自前実装に</strong>: <code>image</code> クレートの単一スレッド <code>resize</code>（CatmullRom / Triangle）を、tap 重み事前計算つきの Catmull-Rom 2x 分離畳み込みとインライン双線形サンプリングに置換。2x の短縮の主体です。</li>
+          <li><strong>粒度の小さい並列化</strong>: 粗視化グリッド集計、ハルフトーン核変換、マスク最終縮約も行バンド並列に。</li>
+          <li><strong>v0.3.0 の classical 経路は実質逐次</strong>でした（threads=0 と threads=1 が 405.6 ms 対 408.0 ms で同程度）。v0.4.0 は同一出力のまま行バンド並列でスケールし、逐次での 1.4 倍に並列効果が上乗せされます。画素数が 4 倍になると v0.4.0 の実行時間はほぼ 4 倍（線形）に対し、v0.3.0 は 5.6 倍に劣化していたのが、300dpi で 6.3 倍の差として現れます。</li>
+        </ul>
+      </section>
+
+      <section id="method" class="guide-section">
+        <h2>4. 測定方法と再現手順</h2>
+        <ul>
+          <li><strong>比較対象</strong>: git タグ <code>v0.3.0</code>（<code>35ebc0c</code>）と <code>v0.4.0</code> リリース候補（<code>163d8cd</code>）。両タグで同一のベンチハーネス <code>crates/doc-restoration/examples/bench_a4.rs</code> を使用</li>
+          <li><strong>交互実行（ABBA 方式）</strong>: 各ラウンドで v0.3.0 -&gt; v0.4.0 と v0.4.0 -&gt; v0.3.0 の実行順を反転し、定常的な背景負荷の影響を相殺。150dpi は 6 ラウンド（各 runs=9）、300dpi は 4 ラウンド（各 runs=5）、逐次は 3 ラウンド（各 runs=5）。各実行は warmup 1 回 + 指定回数の中央値</li>
+          <li><strong>採用値</strong>: ラウンド中央値の中央値。ラウンド別ばらつき（例: 150dpi 1x は v0.3.0 405.4〜409.6 ms / v0.4.0 87.3〜92.6 ms）を含む全生データ 52 レコードを <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-29-v0.4.0-throughput-vs-v0.3.0-raw.jsonl">docs/eval/2026-12-29-v0.4.0-throughput-vs-v0.3.0-raw.jsonl</a> に保存</li>
+          <li><strong>環境</strong>: Apple M1（arm64、8 論理コア）、16 GB RAM、<code>rustc 1.101.0</code>、<code>--release</code>。測定期間中、無関係な常駐プロセスによる背景負荷（load avg 3.4〜5.2）があり、絶対値は静穏環境より数%程度遅い可能性があります。両バージョンが同一条件で交互に走るため、相対比較（倍率）は頑健です</li>
+        </ul>
+        <pre><code># v0.3.0 を worktree に取り出してビルド
+git worktree add ../docrestoration-bench-v030 v0.3.0
+CARGO_TARGET_DIR=/tmp/cargo-v030 cargo build --release -p doc-restoration --example bench_a4
+cargo build --release -p doc-restoration --example bench_a4
+
+# 交互に実行する（例: 1 ラウンド分）
+/tmp/cargo-v030/release/examples/bench_a4 --only classical-1x --runs 9
+target/release/examples/bench_a4 --only classical-1x --runs 9</code></pre>
+        <p>詳細なレポート（ラウンド別内訳、観察、注意点）は <a href="https://github.com/armaniacs/doc-restoration-rs/blob/main/docs/eval/2026-12-29-v0.4.0-throughput-vs-v0.3.0.md">docs/eval/2026-12-29-v0.4.0-throughput-vs-v0.3.0.md</a> を参照してください。</p>
+      </section>
+
+      <section id="caveats" class="guide-section">
+        <h2>5. 注意点</h2>
+        <ul>
+          <li><strong>v0.4.0 は v0.3.x と画素出力が異なります</strong>（丸め差）: 縦 box blur のバンド再シード、Catmull-Rom 2x 自前サンプラ、マスク補間の三角フィルタから双線形への変更、スペック成分の列挙順変更により、同一入力でも出力画素に微小な差が生じます。品質不変条件（形状・統計不変量、参照実装との一致テスト）は回帰テストで固定済みで、変更は CHANGELOG の Breaking Changes に記録しています。</li>
+          <li><strong>同一バージョン内の一貫性は維持</strong>: 並列 / 逐次 / バッチ実行の出力は bit 単位で一致します。<code>threads=1</code> は完全逐次のままです。</li>
+          <li><strong>測定ページは合成画像です</strong>: ベンチハーネスが描画する A4 合成ページ（文字様ストローク + 色図形）を使用しています。実スキャンでの体感は GUI で確認できます（<a href="demo.html">比較デモ・GUI</a>）。</li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <footer>
+    <div class="wrap">
+      <p>doc-restoration-rs · MIT OR Apache-2.0 · <a href="https://crates.io/crates/doc-restoration">crates.io</a> · <a href="https://github.com/armaniacs/doc-restoration-rs">GitHub</a> · 構成の参考: <a href="https://github.com/armaniacs/orono-tiny-rs">orono-tiny</a></p>
+    </div>
+  </footer>
+</body>
+</html>
