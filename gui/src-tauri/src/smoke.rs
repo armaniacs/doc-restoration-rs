@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use doc_restoration_cli::inspect_input;
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,26 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
 
 const SMOKE_ENV: &str = "DOC_RESTORATION_SMOKE_REPORT";
-const WATCHDOG_TIMEOUT_SECS: u64 = 90;
+// 90s was calibrated on a quiet machine: the whole run takes ~16s there, but
+// under ambient CPU load (background builds/benchmarks or busy system
+// processes) the WKWebView start-up plus driver injection alone can exceed
+// 90s and only the watchdog check lands in the report. A real hang never
+// completes regardless of the limit, so a generous 300s keeps hang detection
+// while tolerating loaded machines.
+const WATCHDOG_TIMEOUT_SECS: u64 = 300;
+
+static SMOKE_START: OnceLock<Instant> = OnceLock::new();
+
+/// Timestamped progress trace to stderr. A watchdog-only report gives no hint
+/// where a run stalled; these milestones make the pre-driver phase observable
+/// (added while diagnosing the load-dependent smoke timeouts of 12/29).
+pub fn milestone(label: &str) {
+    let start = SMOKE_START.get_or_init(Instant::now);
+    eprintln!(
+        "[smoke-milestone] t+{:.1}s {label}",
+        start.elapsed().as_secs_f32()
+    );
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +141,8 @@ impl SmokeState {
             missing_model_onnx: missing_model_onnx.to_string_lossy().to_string(),
         };
 
+        milestone("init done (synthetic fixtures written)");
+
         Ok(Self {
             report_path: Some(raw_path),
             temp_dir: Some(temp_dir),
@@ -140,6 +161,7 @@ impl SmokeState {
             return;
         };
         let temp_dir = self.temp_dir.clone();
+        milestone("watchdog armed");
         thread::spawn(move || {
             thread::sleep(Duration::from_secs(WATCHDOG_TIMEOUT_SECS));
             let report = SmokeReport {
@@ -179,6 +201,11 @@ pub fn record_reveal_if_active(app: &AppHandle, path: &str) -> Option<Result<(),
 }
 
 pub fn on_page_load(webview: &Webview, event: PageLoadEvent) {
+    if matches!(event, PageLoadEvent::Finished) {
+        milestone("page load Finished");
+    } else {
+        milestone("page load Started");
+    }
     if !matches!(event, PageLoadEvent::Finished) {
         return;
     }
@@ -209,6 +236,7 @@ pub fn on_page_load(webview: &Webview, event: PageLoadEvent) {
         }
         app.exit(1);
     }
+    milestone("driver injected");
 }
 
 #[tauri::command]

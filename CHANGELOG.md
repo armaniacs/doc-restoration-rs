@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- GUI e2e smoke: the WKWebView smoke could report a watchdog-only timeout on a busy
+  machine (both the app and its WebContent process sit idle at 0% CPU after the
+  driver injection; the injected JS never runs - a non-deterministic WebKit
+  message-delivery stall, reproduced under synthetic CPU load). The in-app watchdog
+  timeout is raised 90s -> 300s (hang detection unchanged), `scripts/e2e-gui.sh`
+  now skips the smoke with a warning while the machine is saturated
+  (`FORCE_GUI_SMOKE=1` overrides) and retries once after a failed attempt
+  (`GUI_SMOKE_ATTEMPTS`), and timestamped smoke milestone logs on stderr make the
+  pre-driver phase observable for future triage.
+
 ## [0.4.0] - 2026-12-29
 
 ### Changed

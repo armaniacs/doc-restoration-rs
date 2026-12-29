@@ -20,7 +20,7 @@ PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-back
 3. scratch pool（プレーン再利用）の安全な設計評価（unsafe 対効果）
 4. BilinearMap 再利用と ht_core bool 直接演算の小粒最適化
 
-なお、GUI 実機での体感確認（実スキャン 150dpi / 300dpi、PBI-44 の Gate 1 代替の宿題）と e2e-gui smoke タイムアウトの切り分けが未実施。
+なお、GUI 実機での体感確認（実スキャン 150dpi / 300dpi、PBI-44 の Gate 1 代替の宿題）が未実施。e2e-gui smoke タイムアウトの切り分けは 2026-12-30 に完了（[PBI-44 結果メモの追記](archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation-results.md)）: 負荷下で WKWebView のメッセージ配送が非決定的に停滞する環境起因で、watchdog 300 秒化と e2e スクリプトの高負荷スキップ / 失敗時リトライで緩和済み。
 
 ## 次期目標（次期モデル候補）
 

@@ -90,3 +90,15 @@
 - なぜなぜ分析 30x3（3 テーマ x 30 問）を実施し、[PBI-45](2026-12-29-45-backlog-why-why-analysis-30x3-round2.md) に記録
 - 共通根因は (A) f32 プレーン間のメモリトラフィック（cold DRAM 律速、warm/cold 差 5 倍を実測）と (B) analysis rest 約 12ms / classical 本体約 10ms の未分解
 - 次ラウンド候補: ステージ内訳の恒久計測（criterion 化）、dilate の r4〜r7 閾値調整と明示 SIMD 水平 max の試作、scratch pool（プレーン再利用）の安全な設計評価、BilinearMap 再利用等の小粒最適化。RICE 評価は次ラウンド起票時に実施
+
+## 追記（2026-12-30）: e2e-gui smoke タイムアウトの切り分け完了
+
+本文「既知の既存問題」の起因を特定し、対策を実装した。
+
+- 再現: 静穏時は 15.9〜26.0 秒で PASS。合成負荷（`yes` x 6〜8、load avg 5.2〜10.7）下では 3 試行中 1 試行が停滞し、90 秒 / 300 秒いずれの watchdog でも完了しなかった。負荷の大きさでは成否を予測できない（load 8〜10 でも 3 試行中 2 試行は PASS）
+- 停滞箇所: `smoke.rs` に経過時刻付きマイルストーンログ（stderr）を追加して特定。page load Started/Finished と driver 注入が t+0.7 秒で完了しており、停滞は「注入後の JS 実行 / IPC 往復」。停滞時の app 本体と WebContent はともに 0% CPU でアイドル待ち（CPU 飢餓ではない。WebKit のメッセージ配送が非決定的に死ぬ状態）。ドライバ JS は最上位 try/catch で必ず `smoke_finish` に到達する構造のため、レポートすら書かれないのは JS が実行されていないか IPC 応答が返らない場合のみ
+- 対策（環境起因のためコード側では緩和）: (1) smoke の watchdog を 90 秒 -> 300 秒（ハング検出の機能は維持）。(2) `scripts/e2e-gui.sh` に高負荷時スキップ（load >= コア数。`FORCE_GUI_SMOKE=1` で強制実行）と失敗時 1 回リトライ（`GUI_SMOKE_ATTEMPTS` で変更可）を追加。(3) マイルストーンログにより今後の停滞箇所が即座に特定できる
+- 検証: 静穏時の `./scripts/e2e-gui.sh` 全体 PASS（smoke 実行を含む）、guard 条件の単体確認、負荷下 3 試行のうち 2 試行 PASS を実測
+- 宿題のもう一件（常駐 100% CPU の 2 プロセス）: `ApplicationsStorageExtension` と `StorageManagementService`（12/22 04:56 起動）。ボリュームの purgeable 領域更新（`TFSVolumeInfo::UpdateReusableSpaceOnVolumes` -> CacheDelete への XPC）を 8 日間ループしている macOS ストレージ管理系プロセスで、本リポジトリのコード起因ではない。対処は macOS 再起動または該当プロセスの kill（launchd が必要時に再起動する）を推奨、判断はユーザー
+- GUI 実機での体感確認は残宿題（ユーザーの目視確認が必要）
+
