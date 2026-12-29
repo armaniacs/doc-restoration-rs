@@ -11,12 +11,30 @@
 | 参考 6.83 | [2026-12-20-27-backlog-optional-research-dissemination.md](2026-12-20-27-backlog-optional-research-dissemination.md) | 研究成果の発信（任意・学会発表／技術記事／論文ドラフト） | backlog | PBI-25 完了後・価値ある成果とオーナー希望がある場合のみ | 3 | 任意・ON HOLD（主シーケンス外） |
 | 0.67 | [2026-12-20-33-backlog-inference-backend-comparison-spike.md](2026-12-20-33-backlog-inference-backend-comparison-spike.md) | 推論バックエンド比較スパイク（低優先） | backlog | PBI-23, PBI-28 | 3 | 任意・低優先 |
 
+### 次ラウンド候補（RICE 評価は起票時に実施）
+
+PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-backlog-why-why-analysis-30x3-round2.md)）で導出した候補。共通根因は (A) f32 プレーン間のメモリトラフィック（cold DRAM 律速）と (B) analysis rest 約 12ms / classical 本体約 10ms の未分解:
+
+1. ステージ内訳の恒久計測（criterion 化 + analysis/classical 内訳の分解。分解が先行改善を解禁する）
+2. dilate の r4〜r7 閾値最適化と明示 SIMD 水平 max の試作
+3. scratch pool（プレーン再利用）の安全な設計評価（unsafe 対効果）
+4. BilinearMap 再利用と ht_core bool 直接演算の小粒最適化
+
+なお、GUI 実機での体感確認（実スキャン 150dpi / 300dpi、PBI-44 の Gate 1 代替の宿題）と e2e-gui smoke タイムアウトの切り分けが未実施。
+
 ## 次期目標（次期モデル候補）
 
 - 未昇格の `v0.2.0-rc` マルチスケール 2x 候補（[`docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md`](../docs/eval/2026-12-25-v0.2.0-rc-2x-multiscale-eval.md)）の目視判定と、保護領域 PSNR・網掛け粒状感を両立させる再学習
 - `hal-utokyo/Manga109-s` 承認取得後のゼロショット外部ベンチマーク実測（PBI-38 継続）
 
 ## アーカイブ履歴（`pbi/archive/`）
+
+### 性能改善ラウンド（2026-12-29）
+
+| 順序 | PBI | 概要 | 結果メモ / 状態 |
+|---|---|---|---|
+| 1 | [PBI-44](archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation.md) | dilate 縦方向パスの削減と古典パイプライン高速化（VHG dilate / union-find / 2x 並列リサイズ。1x -23.0% / 2x -54.7%、v0.4.0 で採用） | 完了（[結果メモ](archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation-results.md)） |
+| 2 | [PBI-45](archive/2026-12-29-45-backlog-why-why-analysis-30x3-round2.md) | なぜなぜ分析 30x3 ラウンド 2（残存ボトルネックの根因分解と次ラウンド候補） | 分析完了・次ラウンド候補は台帳に反映 |
 
 ### コードレビュー改善（2026-12-26）
 

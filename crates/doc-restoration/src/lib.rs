@@ -27,6 +27,7 @@ pub mod manifest;
 mod mask;
 mod onnx;
 mod paper;
+mod parallel;
 pub mod restorer;
 #[cfg(all(test, feature = "tract"))]
 mod test_support;

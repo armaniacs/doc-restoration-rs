@@ -340,6 +340,8 @@ ol.road { padding-left: 1.4rem; }
 }
 .perf-bar-fill.is-1x { background: var(--bar-1x); }
 .perf-bar-fill.is-2x { background: var(--bar-2x); }
+.perf-bar-fill.is-v030 { background: #b9ad97; }
+.perf-bar-fill.is-v040 { background: var(--accent); }
 .perf-bar-value {
   text-align: right;
   font-weight: 700;

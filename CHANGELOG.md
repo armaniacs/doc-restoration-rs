@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
+### Changed
+- Classical pipeline throughput (PBI-44 and follow-ups, A4 150 DPI single page, Apple Silicon):
+  classical-1x 112.7ms -> 86.8ms median (-23.0%) and classical-2x 124.4ms -> 56.4ms median (-54.7%).
+  Thread-pinned sequential (`threads == 1`) is unchanged in behavior and stays fully sequential.
+  - Max filter (`dilate_max_f32`): van Herk / Gil-Werman block decomposition replaces the
+    radius-gated ring/deque paths for both horizontal and vertical passes, so dilate now runs
+    for any radius through one code path. Small radii (r <= 3) use a fused direct kernel that
+    skips the auxiliary planes.
+  - Component labeling (`label_components`, used by despeckle and seed-speck filtering): the
+    sequential BFS flood fill is replaced by run-based union-find, parallelized over fixed
+    256-row bands with a sequential boundary merge. Per-pixel component membership and size
+    are pure functions of the mask, so parallel and sequential outputs are bit-identical.
+  - Vertical box blur: row bands are fixed at 256 rows and each band re-seeds its sliding
+    window sum, making the vertical pass row-parallel while keeping parallel and sequential
+    outputs bit-identical.
+  - 2x upscale (`upscale_original_2x`) and the feather-blend mask resample: the `image` crate's
+    single-threaded `resize` (CatmullRom / Triangle) is replaced by row-parallel internal
+    implementations (precomputed-tap Catmull-Rom 2x separable convolutions, inline bilinear
+    mask sampling).
+  - Coarse grid scan, halftone core conversion, and the text mask final reduce are parallelized;
+    the mask fallback decision stays exact (integer high-count), only the reported
+    `mask_stats.mean_weight` combines per-band partial sums in band order.
+
+### Breaking Changes
+- Pixel-level outputs of the classical pipeline may differ from v0.3.x by rounding: vertical box
+  blur band re-seeding reorders FP additions, CatmullRom 2x upscale uses an in-house sampler
+  (a = -0.5, per-pixel fixed-weight convolution), the feather-blend mask resample uses inline
+  bilinear sampling instead of the `image` crate Triangle filter, and speck component pixel
+  enumeration order changed from BFS to scan order. Parallel and sequential execution remain
+  bit-identical to each other at the same version, and the 2x/1x quality invariants are covered
+  by tests.
+- `mask_stats.mean_weight` (reported statistic only; it does not influence pixel output or the
+  fallback decision) may differ in the last ulp from v0.3.x because the sum is now combined
+  from per-band partial sums.
+
+### Notes
+- A4 150 DPI benchmark details and stage breakdown: `pbi/archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation.md` and its results memo.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

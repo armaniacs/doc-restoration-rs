@@ -60,6 +60,97 @@ mod minimal_onnx {
     }
 }
 
+/// Deterministic page large enough (320x300 >= 64Ki elements) that the row-parallel
+/// plane operations really engage under the default (`threads == 0`) configuration.
+fn large_deterministic_page() -> DynamicImage {
+    let mut img = RgbImage::from_pixel(320, 300, Rgb([236, 234, 228]));
+    let mut state = 0x9E3779B97F4A7C15u64;
+    let mut next = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as u32
+    };
+    // Speckled paper texture.
+    for y in 0..300 {
+        for x in 0..320 {
+            let v = next();
+            if v % 19 == 0 {
+                let d = 4 + (v % 6) as u8;
+                img.put_pixel(x, y, Rgb([236 - d, 234 - d, 228 - d]));
+            }
+        }
+    }
+    // Text-like strokes.
+    for row in [20u32, 60, 100, 140, 180] {
+        for x in (12..300).step_by(7) {
+            for dy in 0..12 {
+                img.put_pixel(x, row + dy, Rgb([80, 80, 80]));
+                img.put_pixel(x + 1, row + dy, Rgb([80, 80, 80]));
+            }
+        }
+    }
+    // Saturated graphic patch.
+    for y in 220..280 {
+        for x in 220..300 {
+            img.put_pixel(x, y, Rgb([190, 70, 45]));
+        }
+    }
+    DynamicImage::ImageRgb8(img)
+}
+
+#[test]
+fn row_parallel_output_is_bit_identical_to_sequential() {
+    let page = large_deterministic_page();
+    let sequential = Restorer::new(RestorerConfig {
+        threads: 1,
+        ..RestorerConfig::default()
+    })
+    .unwrap();
+    let parallel = Restorer::new(RestorerConfig::default()).unwrap();
+    for scale in [ScaleMode::X1, ScaleMode::X2] {
+        let req = RestoreRequest::new(
+            scale,
+            RestorationMethod::Classical(ClassicalConfig::default()),
+            RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+        );
+        let seq = sequential.restore_image(&page, &req).unwrap();
+        let par = parallel.restore_image(&page, &req).unwrap();
+        assert_eq!(
+            seq.image.to_rgb8().as_raw(),
+            par.image.to_rgb8().as_raw(),
+            "scale={scale:?}: row-parallel output must be bit-identical to sequential"
+        );
+        assert!(!seq.fallback_triggered);
+    }
+}
+
+#[test]
+fn batch_with_row_parallel_matches_single_threaded_bit_for_bit() {
+    let pages: Vec<DynamicImage> = (0..3).map(|_| large_deterministic_page()).collect();
+    let parallel = Restorer::new(RestorerConfig::default()).unwrap();
+    let sequential = Restorer::new(RestorerConfig {
+        threads: 1,
+        ..RestorerConfig::default()
+    })
+    .unwrap();
+    let req = RestoreRequest::new(
+        ScaleMode::X1,
+        RestorationMethod::Classical(ClassicalConfig::default()),
+        RegionPolicy::TextPrioritized(TextRegionConfig::default()),
+    );
+    let batch = parallel.restore_batch(&pages, &req, |_, _| {});
+    for (page, res) in pages.iter().zip(&batch) {
+        let seq = sequential.restore_image(page, &req).unwrap();
+        let par = res.as_ref().expect("batch result must succeed");
+        assert_eq!(
+            seq.image.to_rgb8().as_raw(),
+            par.image.to_rgb8().as_raw(),
+            "batched row-parallel output must be bit-identical to sequential"
+        );
+    }
+}
+
 #[test]
 fn bdd_classical_text_first_restores_1x_and_2x_and_protects_photo() {
     let restorer = Restorer::new(RestorerConfig::default()).unwrap();

@@ -2,14 +2,15 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use image::{DynamicImage, GrayImage, Rgb, RgbImage};
+use image::{DynamicImage, GrayImage, RgbImage};
 use rayon::prelude::*;
 
 use crate::classical::{
-    blurred_rgb_planes, despeckle_isolated_paper_specks, restore_classical_1x,
-    restore_classical_2x, upscale_original_2x,
+    blurred_rgb_planes, despeckle_isolated_paper_specks, estimate_paper_bg_f32,
+    restore_classical_1x, restore_classical_2x, upscale_original_2x,
 };
 use crate::error::RestorationError;
+use crate::interp::BilinearMap;
 use crate::mask::{
     estimate_text_mask, estimate_text_mask_with_halftone, feather_blend, luma_and_halftone_planes,
 };
@@ -56,6 +57,7 @@ impl Restorer {
         cfg: &TextRegionConfig,
     ) -> Result<GrayImage, RestorationError> {
         cfg.validate()?;
+        let _row_parallel = (self.cfg.threads != 1).then(crate::parallel::RowParallelGuard::enable);
         let rgb = img.to_rgb8();
         self.check_pixel_limit(&rgb)?;
         Ok(estimate_text_mask(&rgb, cfg).0)
@@ -67,6 +69,10 @@ impl Restorer {
         img: &DynamicImage,
         req: &RestoreRequest,
     ) -> Result<RestorationResult, RestorationError> {
+        // Row-parallel plane ops stay bit-identical to the sequential ones; the
+        // guard is dropped before returning. `threads == 1` pins full sequential
+        // execution for callers that need it.
+        let _row_parallel = (self.cfg.threads != 1).then(crate::parallel::RowParallelGuard::enable);
         let start = Instant::now();
         let rgb = img.to_rgb8();
         self.check_pixel_limit(&rgb)?;
@@ -98,24 +104,34 @@ impl Restorer {
             _ => Cow::Borrowed(&rgb),
         };
 
-        let need_lumas = matches!(&req.region, RegionPolicy::TextPrioritized(_))
+        // Luminance plus the radius-8 paper background are computed once and shared by
+        // mask estimation, paper analysis, and the classical text path.
+        let need_planes = matches!(&req.region, RegionPolicy::TextPrioritized(_))
             || (req.background == BackgroundPolicy::WhitenPaper
                 && !matches!(req.method, RestorationMethod::Original));
-        let precomputed = if need_lumas {
-            Some(luma_and_halftone_planes(&working_rgb))
+        let planes = if need_planes {
+            let (lumas, ht_core, ht_guard) = luma_and_halftone_planes(&working_rgb);
+            let (w, h) = working_rgb.dimensions();
+            let bg8 = estimate_paper_bg_f32(&lumas, w as usize, h as usize, 8);
+            Some((lumas, ht_core, ht_guard, bg8))
         } else {
             None
         };
-
         let (mask_opt, mask_stats) = match &req.region {
             RegionPolicy::FullPage => (None, None),
             RegionPolicy::TextPrioritized(tcfg) => {
                 tcfg.validate()?;
-                let (lumas, ht_core, ht_guard) = precomputed
+                let (lumas, ht_core, ht_guard, bg8) = planes
                     .as_ref()
                     .expect("precomputed luminance must exist for TextPrioritized");
-                let (mask, stats) =
-                    estimate_text_mask_with_halftone(&working_rgb, tcfg, lumas, ht_core, ht_guard);
+                let (mask, stats) = estimate_text_mask_with_halftone(
+                    &working_rgb,
+                    tcfg,
+                    lumas,
+                    ht_core,
+                    ht_guard,
+                    Some(bg8),
+                );
                 (Some(mask), Some(stats))
             }
             RegionPolicy::CustomMask(mask) => {
@@ -139,20 +155,24 @@ impl Restorer {
             _ => (false, None),
         };
 
-        let bg = match req.scale {
+        // The plain background path is only consumed by the fallback/original result
+        // and the feather blend; skip the clone/upscale on text_path-only routes.
+        let bg_for_scale = |scale: ScaleMode| match scale {
             ScaleMode::X1 => working_rgb.as_ref().clone(),
             ScaleMode::X2 => upscale_original_2x(&working_rgb),
         };
-
         let output = if fallback_triggered || matches!(req.method, RestorationMethod::Original) {
-            bg
+            bg_for_scale(req.scale)
         } else {
             let text_path = match &req.method {
                 RestorationMethod::Original => unreachable!(),
-                RestorationMethod::Classical(ccfg) => match req.scale {
-                    ScaleMode::X1 => restore_classical_1x(&working_rgb, ccfg),
-                    ScaleMode::X2 => restore_classical_2x(&working_rgb, ccfg),
-                },
+                RestorationMethod::Classical(ccfg) => {
+                    let lumas = planes.as_ref().map(|(lumas, _, _, _)| lumas.as_slice());
+                    match req.scale {
+                        ScaleMode::X1 => restore_classical_1x(&working_rgb, ccfg, lumas),
+                        ScaleMode::X2 => restore_classical_2x(&working_rgb, ccfg, lumas),
+                    }
+                }
                 RestorationMethod::OnnxModel(_) => {
                     let execution = onnx_execution
                         .as_ref()
@@ -162,22 +182,28 @@ impl Restorer {
                 }
             };
             if req.background == BackgroundPolicy::WhitenPaper {
-                let (lumas, _, ht_guard) = precomputed
+                let (lumas, _, ht_guard, bg8) = planes
                     .as_ref()
                     .expect("precomputed luminance must exist for WhitenPaper");
-                let analysis = analyze_paper_and_protection(&working_rgb, lumas, ht_guard);
-                let mut out = match mask_opt.as_ref() {
+                let analysis =
+                    analyze_paper_and_protection(&working_rgb, lumas, ht_guard, Some(bg8));
+                match mask_opt.as_ref() {
                     Some(mask) => {
-                        let bg_clean = whiten_paper_background(&bg, &analysis, req.scale);
-                        feather_blend(&text_path, &bg_clean, mask)
+                        let bg_clean =
+                            whiten_paper_background(&bg_for_scale(req.scale), &analysis, req.scale);
+                        let mut out = feather_blend(&text_path, &bg_clean, mask);
+                        snap_near_white_paper(&mut out, &analysis, req.scale);
+                        out
                     }
-                    None => text_path,
-                };
-                snap_near_white_paper(&mut out, &analysis, req.scale);
-                out
+                    None => {
+                        let mut out = text_path;
+                        snap_near_white_paper(&mut out, &analysis, req.scale);
+                        out
+                    }
+                }
             } else {
                 match mask_opt.as_ref() {
-                    Some(mask) => feather_blend(&text_path, &bg, mask),
+                    Some(mask) => feather_blend(&text_path, &bg_for_scale(req.scale), mask),
                     None => text_path,
                 }
             }
@@ -289,50 +315,47 @@ fn clamp_invented_chroma(input: &RgbImage, output: &RgbImage, scale: ScaleMode) 
     let (ow, oh) = output.dimensions();
     let mut out = RgbImage::new(ow, oh);
     let f = scale.factor();
-    for oy in 0..oh {
-        for ox in 0..ow {
-            let allow = if f == 1 {
-                let ix = (ox as usize).min(iw - 1);
-                let iy = (oy as usize).min(ih - 1);
-                allow_in[iy * iw + ix]
-            } else {
-                let fx = ((ox as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (iw - 1) as f32);
-                let fy = ((oy as f32 + 0.5) / f as f32 - 0.5).clamp(0.0, (ih - 1) as f32);
-                let x0 = fx.floor() as usize;
-                let y0 = fy.floor() as usize;
-                let x1 = (x0 + 1).min(iw - 1);
-                let y1 = (y0 + 1).min(ih - 1);
-                let tx = fx - x0 as f32;
-                let ty = fy - y0 as f32;
-                let a00 = allow_in[y0 * iw + x0];
-                let a10 = allow_in[y0 * iw + x1];
-                let a01 = allow_in[y1 * iw + x0];
-                let a11 = allow_in[y1 * iw + x1];
-                let top = a00 + (a10 - a00) * tx;
-                let bot = a01 + (a11 - a01) * tx;
-                top + (bot - top) * ty
+    let in_map = (f != 1).then(|| BilinearMap::new(iw, ih, ow as usize, oh as usize));
+    let src = output.as_raw();
+    // Point-wise per pixel: banding cannot change any result.
+    let out_raw: &mut [u8] = &mut out;
+    let ow_us = ow as usize;
+    crate::parallel::map_row_bands(out_raw, ow_us * 3, |y0, band| {
+        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+            let idx = y0 * ow_us + i;
+            let ox = i % ow_us;
+            let oy = y0 + i / ow_us;
+            let allow = match in_map.as_ref() {
+                Some(map) => map.sample(&allow_in, iw, ox, oy),
+                None => {
+                    let ix = ox.min(iw - 1);
+                    let iy = oy.min(ih - 1);
+                    allow_in[iy * iw + ix]
+                }
             };
-            let px = output.get_pixel(ox, oy).0;
+            let (r, g, b) = (src[idx * 3], src[idx * 3 + 1], src[idx * 3 + 2]);
             if allow >= 0.999 {
-                out.put_pixel(ox, oy, Rgb(px));
+                slot[0] = r;
+                slot[1] = g;
+                slot[2] = b;
             } else {
-                let r = f32::from(px[0]);
-                let g = f32::from(px[1]);
-                let b = f32::from(px[2]);
-                let y = 0.299 * r + 0.587 * g + 0.114 * b;
-                let nr = (y + allow * (r - y)).round().clamp(0.0, 255.0) as u8;
-                let ng = (y + allow * (g - y)).round().clamp(0.0, 255.0) as u8;
-                let nb = (y + allow * (b - y)).round().clamp(0.0, 255.0) as u8;
-                out.put_pixel(ox, oy, Rgb([nr, ng, nb]));
+                let rf = f32::from(r);
+                let gf = f32::from(g);
+                let bf = f32::from(b);
+                let y = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+                slot[0] = (y + allow * (rf - y)).round().clamp(0.0, 255.0) as u8;
+                slot[1] = (y + allow * (gf - y)).round().clamp(0.0, 255.0) as u8;
+                slot[2] = (y + allow * (bf - y)).round().clamp(0.0, 255.0) as u8;
             }
         }
-    }
+    });
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgb;
 
     #[test]
     fn clamp_invented_chroma_neutralizes_grayscale_tint() {

@@ -1,0 +1,98 @@
+{
+  "1x-150dpi": {
+    "v0.3.0": {
+      "median_of_medians": 405.61,
+      "min_of_medians": 405.37,
+      "max_of_medians": 409.64,
+      "rounds": 6
+    },
+    "v0.4.0": {
+      "median_of_medians": 89.0,
+      "min_of_medians": 87.34,
+      "max_of_medians": 92.61,
+      "rounds": 6
+    },
+    "speedup": 4.56,
+    "reduction_pct": 78.1
+  },
+  "2x-150dpi": {
+    "v0.3.0": {
+      "median_of_medians": 258.89,
+      "min_of_medians": 258.53,
+      "max_of_medians": 260.64,
+      "rounds": 6
+    },
+    "v0.4.0": {
+      "median_of_medians": 56.45,
+      "min_of_medians": 56.16,
+      "max_of_medians": 60.38,
+      "rounds": 6
+    },
+    "speedup": 4.59,
+    "reduction_pct": 78.2
+  },
+  "1x-300dpi": {
+    "v0.3.0": {
+      "median_of_medians": 2259.3,
+      "min_of_medians": 2245.42,
+      "max_of_medians": 2275.1,
+      "rounds": 4
+    },
+    "v0.4.0": {
+      "median_of_medians": 359.27,
+      "min_of_medians": 352.96,
+      "max_of_medians": 400.82,
+      "rounds": 4
+    },
+    "speedup": 6.29,
+    "reduction_pct": 84.1
+  },
+  "2x-300dpi": {
+    "v0.3.0": {
+      "median_of_medians": 1125.86,
+      "min_of_medians": 1124.96,
+      "max_of_medians": 1180.69,
+      "rounds": 4
+    },
+    "v0.4.0": {
+      "median_of_medians": 198.5,
+      "min_of_medians": 193.28,
+      "max_of_medians": 201.97,
+      "rounds": 4
+    },
+    "speedup": 5.67,
+    "reduction_pct": 82.4
+  },
+  "1x-150dpi-seq": {
+    "v0.3.0": {
+      "median_of_medians": 407.98,
+      "min_of_medians": 407.83,
+      "max_of_medians": 412.26,
+      "rounds": 3
+    },
+    "v0.4.0": {
+      "median_of_medians": 290.88,
+      "min_of_medians": 290.38,
+      "max_of_medians": 312.0,
+      "rounds": 3
+    },
+    "speedup": 1.4,
+    "reduction_pct": 28.7
+  },
+  "2x-150dpi-seq": {
+    "v0.3.0": {
+      "median_of_medians": 265.31,
+      "min_of_medians": 260.33,
+      "max_of_medians": 288.3,
+      "rounds": 3
+    },
+    "v0.4.0": {
+      "median_of_medians": 195.96,
+      "min_of_medians": 191.08,
+      "max_of_medians": 220.43,
+      "rounds": 3
+    },
+    "speedup": 1.35,
+    "reduction_pct": 26.1
+  }
+}

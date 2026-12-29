@@ -1,5 +1,4 @@
-use image::imageops::{resize, FilterType};
-use image::{GrayImage, Luma, Rgb, RgbImage};
+use image::{GrayImage, RgbImage};
 
 use crate::classical::{
     box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, filter_isolated_binary_specks, rgb_luma,
@@ -17,18 +16,26 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
     }
     let bg_tight = dilate_max_f32(lumas, w, h, 6);
     let bg_wide = dilate_max_f32(lumas, w, h, 28);
-    let is_non_paper: Vec<f32> = bg_wide
-        .iter()
-        .zip(lumas.iter())
-        .map(|(&bw, &l)| if bw - l >= 0.14 { 1.0 } else { 0.0 })
-        .collect();
+    let mut is_non_paper = vec![0.0f32; total];
+    // Point-wise per pixel: banding cannot change any result.
+    crate::parallel::map_row_bands(&mut is_non_paper, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            *slot = if bg_wide[idx] - lumas[idx] >= 0.14 {
+                1.0
+            } else {
+                0.0
+            };
+        }
+    });
     let dark_density = box_blur_f32(&is_non_paper, w, h, 7);
-    let core: Vec<bool> = bg_wide
-        .iter()
-        .zip(bg_tight.iter())
-        .zip(dark_density.iter())
-        .map(|((&bw, &bt), &d)| (bw - bt) >= 0.16 && d >= 0.72)
-        .collect();
+    let mut core = vec![false; total];
+    crate::parallel::map_row_bands(&mut core, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            *slot = (bg_wide[idx] - bg_tight[idx]) >= 0.16 && dark_density[idx] >= 0.72;
+        }
+    });
 
     let mut visited = vec![false; total];
     let mut large_core = vec![false; total];
@@ -96,7 +103,15 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
 /// mask estimation and background protection share the same preprocessing inputs.
 pub(crate) fn luma_and_halftone_planes(img: &RgbImage) -> (Vec<f32>, Vec<bool>, Vec<bool>) {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+    let raw = img.as_raw();
+    let mut lumas = vec![0.0f32; w * h];
+    // Point-wise per pixel: banding cannot change any result.
+    crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let p = (y0 * w + i) * 3;
+            *slot = rgb_luma([raw[p], raw[p + 1], raw[p + 2]]);
+        }
+    });
     let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
     (lumas, halftone_core, halftone_guard)
 }
@@ -116,16 +131,18 @@ pub(crate) fn estimate_text_mask(img: &RgbImage, cfg: &TextRegionConfig) -> (Gra
         );
     }
     let (lumas, halftone_core, halftone_guard) = luma_and_halftone_planes(img);
-    estimate_text_mask_with_halftone(img, cfg, &lumas, &halftone_core, &halftone_guard)
+    estimate_text_mask_with_halftone(img, cfg, &lumas, &halftone_core, &halftone_guard, None)
 }
 
 /// Variant of `estimate_text_mask` reusing precomputed luminance and halftone guard planes.
+/// `paper_bg` may carry a shared radius-8 background plane computed by the caller.
 pub(crate) fn estimate_text_mask_with_halftone(
     img: &RgbImage,
     cfg: &TextRegionConfig,
     lumas: &[f32],
     halftone_core: &[bool],
     halftone_guard: &[bool],
+    paper_bg: Option<&[f32]>,
 ) -> (GrayImage, MaskStats) {
     let (w_u32, h_u32) = img.dimensions();
     let (w, h) = (w_u32 as usize, h_u32 as usize);
@@ -140,30 +157,47 @@ pub(crate) fn estimate_text_mask_with_halftone(
             },
         );
     }
+    debug_assert_eq!(lumas.len(), total);
+    debug_assert_eq!(halftone_core.len(), total);
+    debug_assert_eq!(halftone_guard.len(), total);
 
-    let bg = estimate_paper_bg_f32(lumas, w, h, 8);
+    let owned_bg;
+    let bg: &[f32] = match paper_bg {
+        Some(bg) => {
+            debug_assert_eq!(bg.len(), total);
+            bg
+        }
+        None => {
+            owned_bg = estimate_paper_bg_f32(lumas, w, h, 8);
+            &owned_bg
+        }
+    };
+    let raw = img.as_raw();
     let mut seed = vec![0.0f32; total];
-    let mut idx = 0usize;
-    for y in 0..h {
-        let y0 = y.saturating_sub(1);
-        let y1 = (y + 1).min(h - 1);
-        for x in 0..w {
+    // Point-wise per pixel: banding cannot change any result.
+    crate::parallel::map_row_bands(&mut seed, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            let y = y0 + i / w;
+            let x = i % w;
+            let y0n = y.saturating_sub(1);
+            let y1n = (y + 1).min(h - 1);
             let x0 = x.saturating_sub(1);
             let x1 = (x + 1).min(w - 1);
             let gx = lumas[y * w + x1] - lumas[y * w + x0];
-            let gy = lumas[y1 * w + x] - lumas[y0 * w + x];
+            let gy = lumas[y1n * w + x] - lumas[y0n * w + x];
             let grad = (gx * gx + gy * gy).sqrt();
             let contrast = bg[idx] - lumas[idx];
-            let sat = rgb_saturation(img.get_pixel(x as u32, y as u32).0);
+            let p = idx * 3;
+            let sat = rgb_saturation([raw[p], raw[p + 1], raw[p + 2]]);
             let is_text = contrast >= cfg.contrast_threshold
                 && grad >= cfg.edge_threshold
                 && sat <= cfg.chroma_threshold;
             if is_text && !halftone_guard[idx] {
-                seed[idx] = 1.0;
+                *slot = 1.0;
             }
-            idx += 1;
         }
-    }
+    });
 
     // Drop isolated margin dust seeds before dilating so the mask overlay stays clean.
     let seed = filter_isolated_binary_specks(&seed, w, h, 6, 10);
@@ -174,24 +208,35 @@ pub(crate) fn estimate_text_mask_with_halftone(
     let halo = box_blur_f32(&expanded, w, h, cfg.feather_radius);
 
     let mut mask = GrayImage::new(w_u32, h_u32);
+    // Point-wise per pixel write with a per-band (partial sum, high count)
+    // summary. The high count is integer so the fallback decision is exact
+    // under any banding; the mask pixels are bit-identical. Only the reported
+    // `mean_weight` combines the per-band partial sums in band order, which
+    // may round differently from one global sequential sum (v0.4.0).
+    let mask_raw: &mut [u8] = &mut mask;
+    let band_stats = crate::parallel::map_row_bands_summarize(mask_raw, w, |y0, band| {
+        let mut sum = 0.0f32;
+        let mut count_high = 0usize;
+        for (i, px) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            let clamped = if halftone_core[idx] {
+                0.0
+            } else {
+                core[idx].max(halo[idx]).clamp(0.0, 1.0)
+            };
+            sum += clamped;
+            if clamped >= 0.5 {
+                count_high += 1;
+            }
+            *px = (clamped * 255.0).round() as u8;
+        }
+        (sum, count_high)
+    });
     let mut sum = 0.0f32;
     let mut count_high = 0usize;
-    for (((&c, &h_val), &in_core), px) in core
-        .iter()
-        .zip(halo.iter())
-        .zip(halftone_core.iter())
-        .zip(mask.pixels_mut())
-    {
-        let clamped = if in_core {
-            0.0
-        } else {
-            c.max(h_val).clamp(0.0, 1.0)
-        };
-        sum += clamped;
-        if clamped >= 0.5 {
-            count_high += 1;
-        }
-        *px = Luma([(clamped * 255.0).round() as u8]);
+    for (partial_sum, partial_high) in band_stats {
+        sum += partial_sum;
+        count_high += partial_high;
     }
     let ratio = count_high as f32 / total as f32;
     if ratio < cfg.min_text_ratio {
@@ -219,34 +264,66 @@ pub(crate) fn estimate_text_mask_with_halftone(
 pub(crate) fn feather_blend(text_img: &RgbImage, bg_img: &RgbImage, mask: &GrayImage) -> RgbImage {
     let (w, h) = text_img.dimensions();
     debug_assert_eq!(bg_img.dimensions(), (w, h));
-    let owned_mask;
-    let aligned_mask = if mask.dimensions() == (w, h) {
-        mask
-    } else {
-        owned_mask = resize(mask, w, h, FilterType::Triangle);
-        &owned_mask
-    };
+    let aligned_mask = mask.dimensions() == (w, h);
+    let (mw, mh) = mask.dimensions();
+    let mask_w = mw as usize;
+    let mask_h = mh as usize;
 
     let mut out = RgbImage::new(w, h);
-    for ((fg, bg), (m, dst)) in text_img
-        .pixels()
-        .zip(bg_img.pixels())
-        .zip(aligned_mask.pixels().zip(out.pixels_mut()))
-    {
-        let alpha = f32::from(m[0]) / 255.0;
-        let inv = 1.0 - alpha;
-        let r = (f32::from(fg[0]) * alpha + f32::from(bg[0]) * inv).clamp(0.0, 255.0);
-        let g = (f32::from(fg[1]) * alpha + f32::from(bg[1]) * inv).clamp(0.0, 255.0);
-        let b = (f32::from(fg[2]) * alpha + f32::from(bg[2]) * inv).clamp(0.0, 255.0);
-        *dst = Rgb([r.round() as u8, g.round() as u8, b.round() as u8]);
-    }
+    // Point-wise per pixel: banding cannot change any result.
+    let fg_raw = text_img.as_raw();
+    let bg_raw = bg_img.as_raw();
+    let mask_raw = mask.as_raw();
+    let out_raw: &mut [u8] = &mut out;
+    crate::parallel::map_row_bands(out_raw, w as usize * 3, |y0, band| {
+        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+            let idx = y0 * w as usize + i;
+            let alpha = if aligned_mask {
+                f32::from(mask_raw[idx]) / 255.0
+            } else {
+                // Bilinear sample of the smaller mask at the output pixel
+                // center (v0.4.0: replaces the image crate's Triangle resize;
+                // for integer 2x both reduce to the same 2-tap weights, and
+                // the per-pixel sample keeps the pass row-parallel).
+                let x = i % w as usize;
+                let y = y0 + i / w as usize;
+                let sx = ((x as f32 + 0.5) * mask_w as f32 / w as f32 - 0.5)
+                    .clamp(0.0, (mask_w - 1) as f32);
+                let sy = ((y as f32 + 0.5) * mask_h as f32 / h as f32 - 0.5)
+                    .clamp(0.0, (mask_h - 1) as f32);
+                let x0 = sx.floor() as usize;
+                let y0m = sy.floor() as usize;
+                let x1 = (x0 + 1).min(mask_w - 1);
+                let y1 = (y0m + 1).min(mask_h - 1);
+                let fx = sx - x0 as f32;
+                let fy = sy - y0m as f32;
+                let m00 = f32::from(mask_raw[y0m * mask_w + x0]);
+                let m01 = f32::from(mask_raw[y0m * mask_w + x1]);
+                let m10 = f32::from(mask_raw[y1 * mask_w + x0]);
+                let m11 = f32::from(mask_raw[y1 * mask_w + x1]);
+                let top = m00 + (m01 - m00) * fx;
+                let bottom = m10 + (m11 - m10) * fx;
+                (top + (bottom - top) * fy) / 255.0
+            };
+            let inv = 1.0 - alpha;
+            let r = (f32::from(fg_raw[idx * 3]) * alpha + f32::from(bg_raw[idx * 3]) * inv)
+                .clamp(0.0, 255.0);
+            let g = (f32::from(fg_raw[idx * 3 + 1]) * alpha + f32::from(bg_raw[idx * 3 + 1]) * inv)
+                .clamp(0.0, 255.0);
+            let b = (f32::from(fg_raw[idx * 3 + 2]) * alpha + f32::from(bg_raw[idx * 3 + 2]) * inv)
+                .clamp(0.0, 255.0);
+            slot[0] = r.round() as u8;
+            slot[1] = g.round() as u8;
+            slot[2] = b.round() as u8;
+        }
+    });
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{Luma, Rgb};
+    use image::{Luma, Rgb, RgbImage};
 
     fn mixed_text_and_photo() -> RgbImage {
         let mut img = RgbImage::from_pixel(120, 60, Rgb([245, 245, 242]));
