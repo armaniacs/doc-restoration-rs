@@ -154,6 +154,13 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
         }
 
         stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            // u32 stamps exhausted (unreachable in practice): reset the stamp planes
+            // so stale marks can never be mistaken for the current component.
+            comp_stamp.fill(0);
+            ring_stamp.fill(0);
+            stamp = 1;
+        }
         for &idx in &comp.pixels {
             comp_stamp[idx] = stamp;
         }
@@ -250,15 +257,17 @@ pub(crate) fn filter_isolated_binary_specks(
 /// Box-blurs the R, G, and B channels of `img` into normalized `0.0..=1.0` planes.
 pub(crate) fn blurred_rgb_planes(img: &RgbImage, radius: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let total = w * h;
-    let mut r = Vec::with_capacity(total);
-    let mut g = Vec::with_capacity(total);
-    let mut b = Vec::with_capacity(total);
-    for px in img.pixels() {
-        r.push(f32::from(px[0]) / 255.0);
-        g.push(f32::from(px[1]) / 255.0);
-        b.push(f32::from(px[2]) / 255.0);
-    }
+    let raw = img.as_raw();
+    let unpack = |channel: usize| {
+        let mut plane = vec![0.0f32; w * h];
+        crate::parallel::map_row_bands(&mut plane, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                *slot = f32::from(raw[(y0 * w + i) * 3 + channel]) / 255.0;
+            }
+        });
+        plane
+    };
+    let (r, g, b) = (unpack(0), unpack(1), unpack(2));
     (
         box_blur_f32(&r, w, h, radius),
         box_blur_f32(&g, w, h, radius),
@@ -271,32 +280,73 @@ pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usi
     if radius == 0 || width == 0 || height == 0 {
         return src.to_vec();
     }
-    let mut horiz = vec![0.0f32; width * height];
-    let mut prefix = vec![0.0f32; width + 1];
-    for y in 0..height {
-        let row = &src[y * width..(y + 1) * width];
-        prefix[0] = 0.0;
-        for (x, &v) in row.iter().enumerate() {
-            prefix[x + 1] = prefix[x] + v;
-        }
-        let out_row = &mut horiz[y * width..(y + 1) * width];
-        for (x, slot) in out_row.iter_mut().enumerate() {
+    debug_assert_eq!(
+        src.len(),
+        width * height,
+        "plane length must match width * height"
+    );
+    // Horizontal pass: per-row prefix sums keep every access row-contiguous.
+    // Window sizes only vary near the borders, so a per-column reciprocal turns
+    // the per-pixel division into a multiply.
+    let inv_width: Vec<f32> = (0..width)
+        .map(|x| {
             let lo = x.saturating_sub(radius);
             let hi = (x + radius + 1).min(width);
-            *slot = (prefix[hi] - prefix[lo]) / (hi - lo) as f32;
+            1.0 / (hi - lo) as f32
+        })
+        .collect();
+    let mut horiz = vec![0.0f32; width * height];
+    // Rows are independent (each recomputes its own prefix), so the horizontal
+    // pass parallelizes with bit-identical results.
+    crate::parallel::map_row_bands(&mut horiz, width, |y0, band| {
+        let mut prefix = vec![0.0f32; width + 1];
+        let rows = band.len() / width;
+        for y in y0..y0 + rows {
+            let row = &src[y * width..(y + 1) * width];
+            prefix[0] = 0.0;
+            for (x, &v) in row.iter().enumerate() {
+                prefix[x + 1] = prefix[x] + v;
+            }
+            let out_row = &mut band[(y - y0) * width..(y - y0 + 1) * width];
+            for (x, slot) in out_row.iter_mut().enumerate() {
+                let lo = x.saturating_sub(radius);
+                let hi = (x + radius + 1).min(width);
+                *slot = (prefix[hi] - prefix[lo]) * inv_width[x];
+            }
         }
-    }
+    });
+    // Vertical pass: sliding per-column sums updated with O(1) row add/subtract so
+    // every access stays contiguous in memory (the previous column-prefix walk was
+    // strided by `width` and missed cache on almost every pixel).
     let mut out = vec![0.0f32; width * height];
-    let mut vprefix = vec![0.0f32; height + 1];
-    for x in 0..width {
-        vprefix[0] = 0.0;
-        for y in 0..height {
-            vprefix[y + 1] = vprefix[y] + horiz[y * width + x];
+    let mut col_sum = vec![0.0f32; width];
+    let mut window = 0usize;
+    let mut next_add = 0usize;
+    let mut lo = 0usize;
+    for y in 0..height {
+        let new_lo = y.saturating_sub(radius);
+        let hi = (y + radius + 1).min(height);
+        while lo < new_lo {
+            let row = &horiz[lo * width..(lo + 1) * width];
+            for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
+                *sum -= v;
+            }
+            lo += 1;
+            window -= 1;
         }
-        for y in 0..height {
-            let lo = y.saturating_sub(radius);
-            let hi = (y + radius + 1).min(height);
-            out[y * width + x] = (vprefix[hi] - vprefix[lo]) / (hi - lo) as f32;
+        while next_add < hi {
+            let row = &horiz[next_add * width..(next_add + 1) * width];
+            for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
+                *sum += v;
+            }
+            next_add += 1;
+            window += 1;
+        }
+        debug_assert!(window >= 1, "vertical window must never be empty");
+        let cnt = window as f32;
+        let out_row = &mut out[y * width..(y + 1) * width];
+        for (slot, &s) in out_row.iter_mut().zip(col_sum.iter()) {
+            *slot = s / cnt;
         }
     }
     out
@@ -307,68 +357,97 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
     if radius == 0 || width == 0 || height == 0 {
         return src.to_vec();
     }
+    debug_assert_eq!(
+        src.len(),
+        width * height,
+        "plane length must match width * height"
+    );
     let mut horiz = vec![0.0f32; width * height];
-    let mut dq: VecDeque<usize> = VecDeque::with_capacity(radius * 2 + 2);
-    for y in 0..height {
-        let row = &src[y * width..(y + 1) * width];
-        let out_row = &mut horiz[y * width..(y + 1) * width];
-        dq.clear();
-        let mut pushed = 0usize;
-        for (x, slot) in out_row.iter_mut().enumerate() {
-            let hi = (x + radius).min(width - 1);
-            while pushed <= hi {
-                let v = row[pushed];
-                while let Some(&back) = dq.back() {
-                    if row[back] <= v {
-                        dq.pop_back();
+    // Rows are independent (per-row deque), so the horizontal pass parallelizes
+    // with bit-identical results (max is exact and row-local).
+    crate::parallel::map_row_bands(&mut horiz, width, |y0, band| {
+        let mut dq: VecDeque<usize> = VecDeque::with_capacity(radius * 2 + 2);
+        let rows = band.len() / width;
+        for y in y0..y0 + rows {
+            let row = &src[y * width..(y + 1) * width];
+            let out_row = &mut band[(y - y0) * width..(y - y0 + 1) * width];
+            dq.clear();
+            let mut pushed = 0usize;
+            for (x, slot) in out_row.iter_mut().enumerate() {
+                let hi = (x + radius).min(width - 1);
+                while pushed <= hi {
+                    let v = row[pushed];
+                    while let Some(&back) = dq.back() {
+                        if row[back] <= v {
+                            dq.pop_back();
+                        } else {
+                            break;
+                        }
+                    }
+                    dq.push_back(pushed);
+                    pushed += 1;
+                }
+                let lo = x.saturating_sub(radius);
+                while let Some(&front) = dq.front() {
+                    if front < lo {
+                        dq.pop_front();
                     } else {
                         break;
                     }
                 }
-                dq.push_back(pushed);
-                pushed += 1;
+                *slot = dq.front().map_or(row[x], |&idx| row[idx]);
             }
-            let lo = x.saturating_sub(radius);
-            while let Some(&front) = dq.front() {
-                if front < lo {
-                    dq.pop_front();
-                } else {
-                    break;
-                }
-            }
-            *slot = dq.front().map_or(row[x], |&idx| row[idx]);
         }
-    }
+    });
 
+    // Vertical pass: one monotonic deque per column in a flat ring buffer so row
+    // pushes and window reads stay contiguous (max is exact, so results are
+    // bit-identical to the previous strided implementation). Ring positions wrap
+    // with a conditional subtract; `%` here would cost a hardware division per pixel.
+    let cap = radius * 2 + 2;
+    let cap_u = cap as u32;
+    let mut ring_val = vec![0.0f32; width * cap];
+    let mut ring_row = vec![0u32; width * cap];
+    let mut head = vec![0u32; width];
+    let mut count = vec![0u32; width];
     let mut out = vec![0.0f32; width * height];
-    for x in 0..width {
-        dq.clear();
-        let mut pushed = 0usize;
-        for y in 0..height {
-            let hi = (y + radius).min(height - 1);
-            while pushed <= hi {
-                let v = horiz[pushed * width + x];
-                while let Some(&back) = dq.back() {
-                    if horiz[back * width + x] <= v {
-                        dq.pop_back();
+    let mut pushed_row = 0usize;
+    for y in 0..height {
+        let lo = y.saturating_sub(radius);
+        let hi = (y + radius).min(height - 1);
+        // Push every column's value for newly visible rows.
+        while pushed_row <= hi {
+            let row = &horiz[pushed_row * width..(pushed_row + 1) * width];
+            for (x, &v) in row.iter().enumerate() {
+                let base = x * cap;
+                while count[x] > 0 {
+                    let back = head[x] + count[x] - 1;
+                    let back_pos = if back >= cap_u { back - cap_u } else { back };
+                    if ring_val[base + back_pos as usize] <= v {
+                        count[x] -= 1;
                     } else {
                         break;
                     }
                 }
-                dq.push_back(pushed);
-                pushed += 1;
+                let pos = head[x] + count[x];
+                let push_pos = if pos >= cap_u { pos - cap_u } else { pos };
+                ring_val[base + push_pos as usize] = v;
+                ring_row[base + push_pos as usize] = pushed_row as u32;
+                count[x] += 1;
             }
-            let lo = y.saturating_sub(radius);
-            while let Some(&front) = dq.front() {
-                if front < lo {
-                    dq.pop_front();
-                } else {
-                    break;
-                }
+            pushed_row += 1;
+        }
+        let lo_u = lo as u32;
+        let out_row = &mut out[y * width..(y + 1) * width];
+        for (x, slot) in out_row.iter_mut().enumerate() {
+            let base = x * cap;
+            while count[x] > 0 && ring_row[base + head[x] as usize] < lo_u {
+                let next = head[x] + 1;
+                head[x] = if next >= cap_u { next - cap_u } else { next };
+                count[x] -= 1;
             }
-            out[y * width + x] = dq
-                .front()
-                .map_or(horiz[y * width + x], |&idx| horiz[idx * width + x]);
+            debug_assert!(count[x] > 0, "vertical window must never be empty");
+            *slot = ring_val[base + head[x] as usize];
         }
     }
     out
@@ -391,15 +470,26 @@ fn restore_classical_with_scale(
     cfg: &ClassicalConfig,
     scale_factor: usize,
     precomputed_bg: Option<&[f32]>,
+    precomputed_lumas: Option<&[f32]>,
 ) -> RgbImage {
     let (w_u32, h_u32) = img.dimensions();
     let (w, h) = (w_u32 as usize, h_u32 as usize);
-    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
+    let owned_lumas: Vec<f32>;
+    let lumas: &[f32] = match precomputed_lumas {
+        Some(lumas) => {
+            debug_assert_eq!(lumas.len(), w * h);
+            lumas
+        }
+        None => {
+            owned_lumas = img.pixels().map(|p| rgb_luma(p.0)).collect();
+            &owned_lumas
+        }
+    };
     let owned_bg;
     let paper_bg = match precomputed_bg {
         Some(bg) => bg,
         None => {
-            owned_bg = estimate_paper_bg_f32(&lumas, w, h, cfg.blur_radius * scale_factor.max(1));
+            owned_bg = estimate_paper_bg_f32(lumas, w, h, cfg.blur_radius * scale_factor.max(1));
             &owned_bg
         }
     };
@@ -409,55 +499,98 @@ fn restore_classical_with_scale(
     let denom = (white_clip - black_lift).max(0.10);
     let gamma = 1.0 + cfg.darken_strength * 1.4;
 
-    let mut darkened_plane = vec![0.0f32; w * h];
-    for (idx, (&l, slot)) in lumas.iter().zip(darkened_plane.iter_mut()).enumerate() {
-        let local_bg = paper_bg[idx].max(0.25);
-        let normalized = (l / local_bg).clamp(0.0, 1.0);
-        let whitened = l * (1.0 - cfg.whiten_strength) + normalized * cfg.whiten_strength;
-        let stretched = ((whitened - black_lift) / denom).clamp(0.0, 1.0);
-        *slot = stretched.powf(gamma);
+    // Fixed gamma curve over a clamped [0, 1] input: a small interpolated lookup
+    // table replaces one `powf` per pixel (max error ~2e-8, far below the final
+    // 1/255 quantization step) while staying deterministic for a given config.
+    const LUT_BITS: u32 = 12;
+    const LUT_N: usize = 1 << LUT_BITS;
+    let lut_n = LUT_N as f32;
+    let mut gamma_lut = vec![0.0f32; LUT_N + 1];
+    for (i, slot) in gamma_lut.iter_mut().enumerate() {
+        *slot = (i as f32 / lut_n).powf(gamma);
     }
+
+    let mut darkened_plane = vec![0.0f32; w * h];
+    // Point-wise per pixel: banding cannot change any result.
+    crate::parallel::map_row_bands(&mut darkened_plane, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            let l = lumas[idx];
+            let local_bg = paper_bg[idx].max(0.25);
+            let normalized = (l / local_bg).clamp(0.0, 1.0);
+            let whitened = l * (1.0 - cfg.whiten_strength) + normalized * cfg.whiten_strength;
+            let stretched = ((whitened - black_lift) / denom).clamp(0.0, 1.0);
+            let t = stretched * lut_n;
+            let i = (t as usize).min(LUT_N - 1);
+            let frac = t - i as f32;
+            *slot = gamma_lut[i] + (gamma_lut[i + 1] - gamma_lut[i]) * frac;
+        }
+    });
 
     // Scale-aware unsharp mask on the darkened luminance plane so 2x edges sharpen crisply.
     let fine = box_blur_f32(&darkened_plane, w, h, scale_factor.max(1));
 
     let mut out = RgbImage::new(w_u32, h_u32);
-    for (idx, (&src, out_px)) in img.pixels().zip(out.pixels_mut()).enumerate() {
-        let darkened = darkened_plane[idx];
-        let detail = darkened - fine[idx];
-        let edge_delta = if detail.abs() > cfg.noise_deadzone {
-            detail * cfg.sharpen_amount
-        } else {
-            0.0
-        };
-        let target_l = (darkened + edge_delta).clamp(0.0, 1.0);
-        let delta = target_l - lumas[idx];
-        let r = (f32::from(src.0[0]) / 255.0 + delta).clamp(0.0, 1.0);
-        let g = (f32::from(src.0[1]) / 255.0 + delta).clamp(0.0, 1.0);
-        let b = (f32::from(src.0[2]) / 255.0 + delta).clamp(0.0, 1.0);
-        *out_px = Rgb([
-            (r * 255.0).round() as u8,
-            (g * 255.0).round() as u8,
-            (b * 255.0).round() as u8,
-        ]);
+    let img_raw = img.as_raw();
+    {
+        let out_raw: &mut [u8] = &mut out;
+        crate::parallel::map_row_bands(out_raw, w * 3, |y0, band| {
+            for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+                let idx = y0 * w + i;
+                let darkened = darkened_plane[idx];
+                let detail = darkened - fine[idx];
+                let edge_delta = if detail.abs() > cfg.noise_deadzone {
+                    detail * cfg.sharpen_amount
+                } else {
+                    0.0
+                };
+                let target_l = (darkened + edge_delta).clamp(0.0, 1.0);
+                let delta = target_l - lumas[idx];
+                let p = idx * 3;
+                let r = (f32::from(img_raw[p]) / 255.0 + delta).clamp(0.0, 1.0);
+                let g = (f32::from(img_raw[p + 1]) / 255.0 + delta).clamp(0.0, 1.0);
+                let b = (f32::from(img_raw[p + 2]) / 255.0 + delta).clamp(0.0, 1.0);
+                slot[0] = (r * 255.0).round() as u8;
+                slot[1] = (g * 255.0).round() as u8;
+                slot[2] = (b * 255.0).round() as u8;
+            }
+        });
     }
     out
 }
 
 /// Print-like deterministic classical enhancement at 1x resolution.
-pub(crate) fn restore_classical_1x(img: &RgbImage, cfg: &ClassicalConfig) -> RgbImage {
-    restore_classical_with_scale(img, cfg, 1, None)
+pub(crate) fn restore_classical_1x(
+    img: &RgbImage,
+    cfg: &ClassicalConfig,
+    precomputed_lumas: Option<&[f32]>,
+) -> RgbImage {
+    restore_classical_with_scale(img, cfg, 1, None, precomputed_lumas)
 }
 
 /// Print-like deterministic classical enhancement at 2x resolution.
-pub(crate) fn restore_classical_2x(img: &RgbImage, cfg: &ClassicalConfig) -> RgbImage {
+pub(crate) fn restore_classical_2x(
+    img: &RgbImage,
+    cfg: &ClassicalConfig,
+    precomputed_lumas_1x: Option<&[f32]>,
+) -> RgbImage {
     let (w_u32, h_u32) = img.dimensions();
     let (w, h) = (w_u32 as usize, h_u32 as usize);
-    let lumas_1x: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
-    let bg_1x = estimate_paper_bg_f32(&lumas_1x, w, h, cfg.blur_radius);
+    let owned_lumas_1x: Vec<f32>;
+    let lumas_1x: &[f32] = match precomputed_lumas_1x {
+        Some(lumas) => {
+            debug_assert_eq!(lumas.len(), w * h);
+            lumas
+        }
+        None => {
+            owned_lumas_1x = img.pixels().map(|p| rgb_luma(p.0)).collect();
+            &owned_lumas_1x
+        }
+    };
+    let bg_1x = estimate_paper_bg_f32(lumas_1x, w, h, cfg.blur_radius);
     let bg_2x = upsample_bilinear_f32(&bg_1x, w, h, w * 2, h * 2);
     let upscaled = resize(img, w_u32 * 2, h_u32 * 2, FilterType::CatmullRom);
-    restore_classical_with_scale(&upscaled, cfg, 2, Some(&bg_2x))
+    restore_classical_with_scale(&upscaled, cfg, 2, Some(&bg_2x), None)
 }
 
 #[cfg(test)]
@@ -480,8 +613,8 @@ mod tests {
     fn classical_1x_preserves_size_is_deterministic_and_darkens_faded_stroke() {
         let input = faded_text_patch();
         let cfg = ClassicalConfig::default();
-        let out_a = restore_classical_1x(&input, &cfg);
-        let out_b = restore_classical_1x(&input, &cfg);
+        let out_a = restore_classical_1x(&input, &cfg, None);
+        let out_b = restore_classical_1x(&input, &cfg, None);
         assert_eq!(out_a.dimensions(), input.dimensions());
         assert_eq!(out_a.as_raw(), out_b.as_raw());
 
@@ -496,17 +629,22 @@ mod tests {
     #[test]
     fn classical_presets_monotonically_darken_faded_stroke() {
         let input = faded_text_patch();
-        let mild =
-            restore_classical_1x(&input, &ClassicalConfig::from_preset(ClassicalPreset::Mild))
-                .get_pixel(20, 12)[0];
+        let mild = restore_classical_1x(
+            &input,
+            &ClassicalConfig::from_preset(ClassicalPreset::Mild),
+            None,
+        )
+        .get_pixel(20, 12)[0];
         let std_v = restore_classical_1x(
             &input,
             &ClassicalConfig::from_preset(ClassicalPreset::Standard),
+            None,
         )
         .get_pixel(20, 12)[0];
         let crisp = restore_classical_1x(
             &input,
             &ClassicalConfig::from_preset(ClassicalPreset::Crisp),
+            None,
         )
         .get_pixel(20, 12)[0];
         assert!(
@@ -520,7 +658,7 @@ mod tests {
         let input = faded_text_patch();
         let cfg = ClassicalConfig::default();
         let orig = upscale_original_2x(&input);
-        let out = restore_classical_2x(&input, &cfg);
+        let out = restore_classical_2x(&input, &cfg, None);
         assert_eq!(orig.dimensions(), (80, 48));
         assert_eq!(out.dimensions(), (80, 48));
 
@@ -552,6 +690,36 @@ mod tests {
                         }
                     }
                     assert!((got[y * w + x] - m).abs() < 1e-6);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn box_blur_f32_matches_brute_force() {
+        let w = 37usize;
+        let h = 23usize;
+        let src: Vec<f32> = (0..(w * h))
+            .map(|i| ((i * 13) % 29) as f32 / 29.0)
+            .collect();
+        for radius in [1usize, 2, 4, 9] {
+            let got = box_blur_f32(&src, w, h, radius);
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = 0.0f32;
+                    let mut count = 0usize;
+                    for ky in y.saturating_sub(radius)..=(y + radius).min(h - 1) {
+                        for kx in x.saturating_sub(radius)..=(x + radius).min(w - 1) {
+                            sum += src[ky * w + kx];
+                            count += 1;
+                        }
+                    }
+                    let want = sum / count as f32;
+                    assert!(
+                        (got[y * w + x] - want).abs() < 2e-4,
+                        "radius={radius} at ({x},{y}): got={}, want={want}",
+                        got[y * w + x]
+                    );
                 }
             }
         }
@@ -624,9 +792,9 @@ mod tests {
         let cfg = ClassicalConfig::default();
         for (w, h) in [(1, 1), (4, 3)] {
             let tiny = RgbImage::from_pixel(w, h, Rgb([200, 200, 200]));
-            assert_eq!(restore_classical_1x(&tiny, &cfg).dimensions(), (w, h));
+            assert_eq!(restore_classical_1x(&tiny, &cfg, None).dimensions(), (w, h));
             assert_eq!(
-                restore_classical_2x(&tiny, &cfg).dimensions(),
+                restore_classical_2x(&tiny, &cfg, None).dimensions(),
                 (w * 2, h * 2)
             );
         }
