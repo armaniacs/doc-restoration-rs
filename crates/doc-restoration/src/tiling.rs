@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use image::{Rgb, RgbImage};
+use image::RgbImage;
 
 use crate::error::RestorationError;
 
@@ -93,22 +93,30 @@ pub(crate) fn split_rgb_tiles(
     let (w, h) = (w_u32 as usize, h_u32 as usize);
     let corners = plan_tiles(h, w, tile, overlap)?;
     let area = tile * tile;
-    let mut tiles = Vec::with_capacity(corners.len());
-    for c in &corners {
+    let raw = img.as_raw();
+    // Tiles write independent buffers, so the split parallelizes with
+    // bit-identical results. It runs strictly between inference batches (see
+    // `run_tiled`), so this cannot oversubscribe the model runtime's threads.
+    const MIN_PAR_TILES: usize = 8;
+    let tiles = crate::parallel::map_items(&corners, MIN_PAR_TILES, |c| {
         let mut buf = vec![0.0f32; 3 * area];
-        for ty in 0..tile {
-            let sy = reflect_index(c.y + ty, h) as u32;
-            for tx in 0..tile {
-                let sx = reflect_index(c.x + tx, w) as u32;
-                let px = img.get_pixel(sx, sy).0;
+        // Reflect maps for the tile's rows/columns, computed once per
+        // coordinate instead of once per pixel (removes `%` and bounds checks
+        // from the inner loops).
+        let rows: Vec<usize> = (0..tile).map(|ty| reflect_index(c.y + ty, h)).collect();
+        let cols: Vec<usize> = (0..tile).map(|tx| reflect_index(c.x + tx, w)).collect();
+        for (ty, &sy) in rows.iter().enumerate() {
+            let src_row = sy * w;
+            for (tx, &sx) in cols.iter().enumerate() {
+                let p = (src_row + sx) * 3;
                 let off = ty * tile + tx;
-                buf[off] = f32::from(px[0]) / 255.0;
-                buf[area + off] = f32::from(px[1]) / 255.0;
-                buf[2 * area + off] = f32::from(px[2]) / 255.0;
+                buf[off] = f32::from(raw[p]) / 255.0;
+                buf[area + off] = f32::from(raw[p + 1]) / 255.0;
+                buf[2 * area + off] = f32::from(raw[p + 2]) / 255.0;
             }
         }
-        tiles.push(buf);
-    }
+        buf
+    });
     Ok((tiles, corners))
 }
 
@@ -195,24 +203,24 @@ pub(crate) fn merge_rgb_tiles(
     }
 
     let mut out = RgbImage::new(out_width as u32, out_height as u32);
-    for y in 0..out_height {
-        for x in 0..out_width {
+    // Point-wise per output pixel: banding cannot change any result. The f64
+    // accumulation above stays sequential because tile order defines its
+    // summation order (determinism / release-output compatibility).
+    let out_raw: &mut [u8] = &mut out;
+    crate::parallel::map_row_bands(out_raw, out_width * 3, |y0, band| {
+        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+            let y = y0 + i / out_width;
+            let x = i % out_width;
             let idx = y * pw + x;
             let w = weights[idx].max(1e-12);
             let r = (acc[idx * 3] / w).clamp(0.0, 1.0);
             let g = (acc[idx * 3 + 1] / w).clamp(0.0, 1.0);
             let b = (acc[idx * 3 + 2] / w).clamp(0.0, 1.0);
-            out.put_pixel(
-                x as u32,
-                y as u32,
-                Rgb([
-                    (r * 255.0).round() as u8,
-                    (g * 255.0).round() as u8,
-                    (b * 255.0).round() as u8,
-                ]),
-            );
+            slot[0] = (r * 255.0).round() as u8;
+            slot[1] = (g * 255.0).round() as u8;
+            slot[2] = (b * 255.0).round() as u8;
         }
-    }
+    });
     Ok(out)
 }
 
@@ -302,5 +310,30 @@ mod tests {
         tile[10] = f32::NAN;
         let err = merge_rgb_tiles(&[tile], &corner, 8, 8, 8, 0, 1).unwrap_err();
         assert!(matches!(err, RestorationError::InferenceError(_)));
+    }
+
+    #[test]
+    fn tiling_parallel_matches_sequential() {
+        // 12 tiles (>= 8 threshold) and a 30000-pixel output (>= 64Ki elements
+        // over 3 channels) so both split and merge parallel paths engage.
+        let img = pattern_image(200, 150);
+        let sequential = {
+            let (tiles, corners) = split_rgb_tiles(&img, 64, 16).unwrap();
+            let merged = merge_rgb_tiles(&tiles, &corners, 150, 200, 64, 16, 1).unwrap();
+            (tiles, corners, merged)
+        };
+        let parallel = {
+            let _guard = crate::parallel::RowParallelGuard::enable();
+            let (tiles, corners) = split_rgb_tiles(&img, 64, 16).unwrap();
+            let merged = merge_rgb_tiles(&tiles, &corners, 150, 200, 64, 16, 1).unwrap();
+            (tiles, corners, merged)
+        };
+        assert_eq!(sequential.0, parallel.0, "tile bytes must be identical");
+        assert_eq!(sequential.1, parallel.1, "tile plan must be identical");
+        assert_eq!(
+            sequential.2.as_raw(),
+            parallel.2.as_raw(),
+            "merged output must be bit-identical"
+        );
     }
 }

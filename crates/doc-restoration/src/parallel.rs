@@ -1,14 +1,23 @@
-//! Opt-in row parallelism for point-wise plane operations.
+//! Opt-in parallelism for bit-exact decompositions.
 //!
 //! [`crate::restorer::Restorer`] enables the flag for the duration of one
 //! `restore_image` call unless the caller pinned execution to a single thread
 //! (`threads == 1`). Every decomposition used here keeps results bit-identical
-//! to the sequential ones: only point-wise maps and row-local passes (per-row
-//! prefix sums, per-row sliding-window maxima) are split across threads, and
-//! each output element is produced by the exact same operation sequence as in
-//! the sequential code. Order-sensitive passes (vertical box blur with its
-//! cross-row sliding sums, component labeling, FP reductions) never route
-//! through this module.
+//! to the sequential ones:
+//!
+//! - point-wise maps (`map_row_bands*`): each output element is produced by
+//!   the exact same operation sequence as in the sequential code;
+//! - row-local passes (horizontal box blur / dilate): each row owns its state;
+//! - band-local passes (vertical dilate, `map_row_bands_sized`): max is exact,
+//!   so band-local window state re-seeded at the band start yields the same
+//!   values as one global run;
+//! - independent items (`map_items`): disjoint outputs collected in input
+//!   order (despeckle components, inference tiles).
+//!
+//! Order-sensitive passes never route through this module: the vertical box
+//! blur carries cross-row floating-point sums whose history-dependent rounding
+//! changes under banding, component labeling is a shared-state BFS, and FP
+//! reductions (mask stats, tile weight accumulation) have order-defined sums.
 
 use rayon::prelude::*;
 use std::cell::Cell;
@@ -86,6 +95,46 @@ where
     }
 }
 
+/// [`map_row_bands`] with an explicit band height for passes whose per-band
+/// working set (e.g. ring buffers) favors fewer, taller bands. Band boundaries
+/// stay a pure function of the row index, so results are thread-count
+/// independent and bit-identical to the sequential call.
+pub(crate) fn map_row_bands_sized<T, F>(out: &mut [T], stride: usize, band_rows: usize, f: F)
+where
+    T: Send,
+    F: Fn(usize, &mut [T]) + Sync,
+{
+    debug_assert!(stride > 0 && out.len() % stride == 0);
+    if is_row_parallel() && out.len() >= MIN_PAR_ELEMENTS {
+        out.par_chunks_mut(stride * band_rows)
+            .enumerate()
+            .for_each(|(band_idx, band)| {
+                f(band_idx * band_rows, band);
+            });
+    } else {
+        f(0, out);
+    }
+}
+
+/// Maps `f` over independent `items`, in parallel when row-parallel execution
+/// is enabled and the item count clears `min_items`, else sequentially.
+///
+/// Correct only when each item's computation is self-contained (reads shared
+/// state, writes nothing shared): results are collected in input order, so the
+/// output is identical either way as long as `f` is deterministic per item.
+pub(crate) fn map_items<T, R, F>(items: &[T], min_items: usize, f: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync + Send,
+{
+    if is_row_parallel() && items.len() >= min_items {
+        items.par_iter().map(f).collect()
+    } else {
+        items.iter().map(f).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +165,18 @@ mod tests {
         for (i, v) in out.iter().enumerate() {
             assert_eq!(*v, (i / 4) as u32);
         }
+    }
+
+    #[test]
+    fn map_items_parallel_preserves_input_order() {
+        let items: Vec<usize> = (0..1000).collect();
+        let compute = |&i: &usize| i * 3 + 1;
+        let sequential = map_items(&items, usize::MAX, compute);
+        let parallel = {
+            let _guard = RowParallelGuard::enable();
+            map_items(&items, 100, compute)
+        };
+        assert_eq!(sequential, parallel);
+        assert_eq!(sequential[999], 2998);
     }
 }

@@ -109,6 +109,10 @@ fn label_components(
     (major_mask, small)
 }
 
+/// Components below this count stay sequential; per-component parallel dispatch
+/// would cost more than the ring aggregation it saves.
+const MIN_PAR_COMPONENTS: usize = 64;
+
 /// Removes isolated tiny dark achromatic components surrounded by bright neutral paper,
 /// preserving real text strokes, nearby punctuation/dakuten, and photos/halftones.
 pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -> RgbImage {
@@ -118,15 +122,28 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
         return img.clone();
     }
 
-    let lumas: Vec<f32> = img.pixels().map(|p| rgb_luma(p.0)).collect();
-    let paper_bg = estimate_paper_bg_f32(&lumas, w, h, 12);
     let total = w * h;
-    let mut cand = vec![0u8; total];
-    for (idx, px) in img.pixels().enumerate() {
-        if (paper_bg[idx] - lumas[idx]) >= 0.045 && rgb_saturation(px.0) <= 0.18 {
-            cand[idx] = 1;
+    let raw = img.as_raw();
+    let mut lumas = vec![0.0f32; total];
+    // Point-wise per pixel: banding cannot change any result.
+    crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let p = (y0 * w + i) * 3;
+            *slot = rgb_luma([raw[p], raw[p + 1], raw[p + 2]]);
         }
-    }
+    });
+    let paper_bg = estimate_paper_bg_f32(&lumas, w, h, 12);
+    let mut cand = vec![0u8; total];
+    // Point-wise per pixel: banding cannot change any result.
+    crate::parallel::map_row_bands(&mut cand, w, |y0, band| {
+        for (i, slot) in band.iter_mut().enumerate() {
+            let idx = y0 * w + i;
+            let p = [raw[idx * 3], raw[idx * 3 + 1], raw[idx * 3 + 2]];
+            if (paper_bg[idx] - lumas[idx]) >= 0.045 && rgb_saturation(p) <= 0.18 {
+                *slot = 1;
+            }
+        }
+    });
 
     let (major_mask, small) = label_components(&cand, w, h, max_area);
     if small.is_empty() {
@@ -135,36 +152,31 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
 
     let near_major = dilate_max_f32(&major_mask, w, h, 10);
     let max_dim = (max_area as f32).sqrt().ceil() as usize + 3;
-    let mut out = img.clone();
-    let mut comp_stamp = vec![0u32; total];
-    let mut ring_stamp = vec![0u32; total];
-    let mut stamp = 0u32;
-    let mut ring_pixels = Vec::new();
 
-    for comp in &small {
+    // One fill color per component. Components are disjoint pixel sets and each
+    // one's internal visit order is unchanged, so computing them in parallel is
+    // bit-exact. Local `own`/`seen` marks over the bbox expanded by one ring
+    // pixel replace the former shared stamp planes (and their wrap guard).
+    let compute_fill = |comp: &SmallComponent| -> Option<Rgb<u8>> {
         let area = comp.pixels.len();
         let bbox_w = comp.max_x - comp.min_x + 1;
         let bbox_h = comp.max_y - comp.min_y + 1;
         if bbox_w > max_dim || bbox_h > max_dim {
-            continue;
+            return None;
         }
         // Protect punctuation, dakuten, decimal points, and thin ruby near major ink.
         if area >= 3 && comp.pixels.iter().any(|&idx| near_major[idx] > 0.0) {
-            continue;
+            return None;
         }
-
-        stamp = stamp.wrapping_add(1);
-        if stamp == 0 {
-            // u32 stamps exhausted (unreachable in practice): reset the stamp planes
-            // so stale marks can never be mistaken for the current component.
-            comp_stamp.fill(0);
-            ring_stamp.fill(0);
-            stamp = 1;
-        }
+        let gw = bbox_w + 2;
+        let gh = bbox_h + 2;
+        let mut own = vec![false; gw * gh];
+        let mut seen = vec![false; gw * gh];
         for &idx in &comp.pixels {
-            comp_stamp[idx] = stamp;
+            let gx = idx % w + 1 - comp.min_x;
+            let gy = idx / w + 1 - comp.min_y;
+            own[gy * gw + gx] = true;
         }
-        ring_pixels.clear();
 
         let mut sum_luma = 0.0f32;
         let mut min_luma = 1.0f32;
@@ -172,6 +184,7 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
         let mut sum_r = 0u32;
         let mut sum_g = 0u32;
         let mut sum_b = 0u32;
+        let mut ring_count = 0usize;
 
         for &idx in &comp.pixels {
             let cx = idx % w;
@@ -183,46 +196,53 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
             for ny in y0..=y1 {
                 let row = ny * w;
                 for nx in x0..=x1 {
-                    let nidx = row + nx;
-                    if comp_stamp[nidx] == stamp || ring_stamp[nidx] == stamp {
+                    let g = (ny + 1 - comp.min_y) * gw + (nx + 1 - comp.min_x);
+                    if own[g] || seen[g] {
                         continue;
                     }
-                    ring_stamp[nidx] = stamp;
-                    ring_pixels.push(nidx);
-                    let p = img.get_pixel(nx as u32, ny as u32).0;
-                    let l = lumas[nidx];
+                    seen[g] = true;
+                    ring_count += 1;
+                    let p = (row + nx) * 3;
+                    let l = lumas[row + nx];
                     sum_luma += l;
                     min_luma = min_luma.min(l);
-                    max_sat = max_sat.max(rgb_saturation(p));
-                    sum_r += u32::from(p[0]);
-                    sum_g += u32::from(p[1]);
-                    sum_b += u32::from(p[2]);
+                    max_sat = max_sat.max(rgb_saturation([raw[p], raw[p + 1], raw[p + 2]]));
+                    sum_r += u32::from(raw[p]);
+                    sum_g += u32::from(raw[p + 1]);
+                    sum_b += u32::from(raw[p + 2]);
                 }
             }
         }
 
-        if ring_pixels.is_empty() {
-            continue;
+        if ring_count == 0 {
+            return None;
         }
-        let ring_count = ring_pixels.len() as f32;
-        let mean_luma = sum_luma / ring_count;
+        let mean_luma = sum_luma / ring_count as f32;
         if mean_luma < 0.80 || min_luma < 0.65 || max_sat > 0.18 {
-            continue;
+            return None;
         }
-
-        let n = ring_pixels.len() as u32;
-        let fill = Rgb([
+        let n = ring_count as u32;
+        Some(Rgb([
             ((sum_r + n / 2) / n) as u8,
             ((sum_g + n / 2) / n) as u8,
             ((sum_b + n / 2) / n) as u8,
-        ]);
-        for &idx in &comp.pixels {
-            let x = (idx % w) as u32;
-            let y = (idx / w) as u32;
-            out.put_pixel(x, y, fill);
+        ]))
+    };
+    let fills = crate::parallel::map_items(&small, MIN_PAR_COMPONENTS, compute_fill);
+
+    // Scattered writes over a tiny fraction of pixels: applying the fills
+    // sequentially keeps the parallel section free of shared mutable state.
+    let mut out = img.clone();
+    let out_raw: &mut [u8] = &mut out;
+    for (comp, fill) in small.iter().zip(fills) {
+        if let Some(fill) = fill {
+            for &idx in &comp.pixels {
+                out_raw[idx * 3] = fill[0];
+                out_raw[idx * 3 + 1] = fill[1];
+                out_raw[idx * 3 + 2] = fill[2];
+            }
         }
     }
-
     out
 }
 
@@ -352,6 +372,74 @@ pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usi
     out
 }
 
+/// Vertical sliding-window max over `horiz` for output rows `[y_start, y_end)`,
+/// written into the matching rows of `out` (a row band slice).
+///
+/// The per-column deque state is re-seeded from `y_start.saturating_sub(radius)`.
+/// Because max is an exact operation, each output value depends only on its
+/// clamped window contents, never on push history, so band-local runs are
+/// bit-identical to a single sequential pass over the whole plane. (Contrast
+/// with `box_blur_f32`, whose vertical pass carries floating-point sums whose
+/// history-dependent rounding forbids banding.)
+fn dilate_max_vertical_band(
+    horiz: &[f32],
+    out: &mut [f32],
+    width: usize,
+    height: usize,
+    radius: usize,
+    y_start: usize,
+    y_end: usize,
+) {
+    // One monotonic deque per column in a flat ring buffer so row pushes and
+    // window reads stay contiguous. Ring positions wrap with a conditional
+    // subtract; `%` here would cost a hardware division per pixel.
+    let cap = radius * 2 + 2;
+    let cap_u = cap as u32;
+    let mut ring_val = vec![0.0f32; width * cap];
+    let mut ring_row = vec![0u32; width * cap];
+    let mut head = vec![0u32; width];
+    let mut count = vec![0u32; width];
+    let mut pushed_row = y_start.saturating_sub(radius);
+    for y in y_start..y_end {
+        let lo = y.saturating_sub(radius);
+        let hi = (y + radius).min(height - 1);
+        // Push every column's value for newly visible rows.
+        while pushed_row <= hi {
+            let row = &horiz[pushed_row * width..(pushed_row + 1) * width];
+            for (x, &v) in row.iter().enumerate() {
+                let base = x * cap;
+                while count[x] > 0 {
+                    let back = head[x] + count[x] - 1;
+                    let back_pos = if back >= cap_u { back - cap_u } else { back };
+                    if ring_val[base + back_pos as usize] <= v {
+                        count[x] -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                let pos = head[x] + count[x];
+                let push_pos = if pos >= cap_u { pos - cap_u } else { pos };
+                ring_val[base + push_pos as usize] = v;
+                ring_row[base + push_pos as usize] = pushed_row as u32;
+                count[x] += 1;
+            }
+            pushed_row += 1;
+        }
+        let lo_u = lo as u32;
+        let out_row = &mut out[(y - y_start) * width..(y - y_start + 1) * width];
+        for (x, slot) in out_row.iter_mut().enumerate() {
+            let base = x * cap;
+            while count[x] > 0 && ring_row[base + head[x] as usize] < lo_u {
+                let next = head[x] + 1;
+                head[x] = if next >= cap_u { next - cap_u } else { next };
+                count[x] -= 1;
+            }
+            debug_assert!(count[x] > 0, "vertical window must never be empty");
+            *slot = ring_val[base + head[x] as usize];
+        }
+    }
+}
+
 /// O(N) separable sliding-window maximum filter over a single-channel `f32` plane.
 pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     if radius == 0 || width == 0 || height == 0 {
@@ -400,56 +488,16 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
         }
     });
 
-    // Vertical pass: one monotonic deque per column in a flat ring buffer so row
-    // pushes and window reads stay contiguous (max is exact, so results are
-    // bit-identical to the previous strided implementation). Ring positions wrap
-    // with a conditional subtract; `%` here would cost a hardware division per pixel.
-    let cap = radius * 2 + 2;
-    let cap_u = cap as u32;
-    let mut ring_val = vec![0.0f32; width * cap];
-    let mut ring_row = vec![0u32; width * cap];
-    let mut head = vec![0u32; width];
-    let mut count = vec![0u32; width];
+    // The vertical pass parallelizes across taller row bands: max is exact, so
+    // band-local deques re-seeded from `y0 - radius` produce bit-identical
+    // windows (unlike the box blur's vertical pass, no FP accumulation history
+    // is involved). 256-row bands amortize the per-band ring allocation.
+    const VERTICAL_BAND_ROWS: usize = 256;
     let mut out = vec![0.0f32; width * height];
-    let mut pushed_row = 0usize;
-    for y in 0..height {
-        let lo = y.saturating_sub(radius);
-        let hi = (y + radius).min(height - 1);
-        // Push every column's value for newly visible rows.
-        while pushed_row <= hi {
-            let row = &horiz[pushed_row * width..(pushed_row + 1) * width];
-            for (x, &v) in row.iter().enumerate() {
-                let base = x * cap;
-                while count[x] > 0 {
-                    let back = head[x] + count[x] - 1;
-                    let back_pos = if back >= cap_u { back - cap_u } else { back };
-                    if ring_val[base + back_pos as usize] <= v {
-                        count[x] -= 1;
-                    } else {
-                        break;
-                    }
-                }
-                let pos = head[x] + count[x];
-                let push_pos = if pos >= cap_u { pos - cap_u } else { pos };
-                ring_val[base + push_pos as usize] = v;
-                ring_row[base + push_pos as usize] = pushed_row as u32;
-                count[x] += 1;
-            }
-            pushed_row += 1;
-        }
-        let lo_u = lo as u32;
-        let out_row = &mut out[y * width..(y + 1) * width];
-        for (x, slot) in out_row.iter_mut().enumerate() {
-            let base = x * cap;
-            while count[x] > 0 && ring_row[base + head[x] as usize] < lo_u {
-                let next = head[x] + 1;
-                head[x] = if next >= cap_u { next - cap_u } else { next };
-                count[x] -= 1;
-            }
-            debug_assert!(count[x] > 0, "vertical window must never be empty");
-            *slot = ring_val[base + head[x] as usize];
-        }
-    }
+    crate::parallel::map_row_bands_sized(&mut out, width, VERTICAL_BAND_ROWS, |y0, band| {
+        let rows = band.len() / width;
+        dilate_max_vertical_band(&horiz, band, width, height, radius, y0, y0 + rows);
+    });
     out
 }
 
@@ -696,6 +744,27 @@ mod tests {
     }
 
     #[test]
+    fn dilate_max_f32_parallel_matches_sequential() {
+        // >= 64Ki elements so bands engage, and tall enough (> 256 rows) that
+        // the vertical pass actually splits into multiple re-seeded bands.
+        let (w, h) = (307usize, 333usize);
+        let src: Vec<f32> = (0..(w * h))
+            .map(|i| ((i * 2654435761) % 1000) as f32 / 1000.0)
+            .collect();
+        for radius in [1usize, 6, 12, 28] {
+            let sequential = dilate_max_f32(&src, w, h, radius);
+            let parallel = {
+                let _guard = crate::parallel::RowParallelGuard::enable();
+                dilate_max_f32(&src, w, h, radius)
+            };
+            assert_eq!(
+                sequential, parallel,
+                "radius={radius}: vertical banding must be bit-exact"
+            );
+        }
+    }
+
+    #[test]
     fn box_blur_f32_matches_brute_force() {
         let w = 37usize;
         let h = 23usize;
@@ -765,6 +834,30 @@ mod tests {
             "punctuation preserved"
         );
         assert_eq!(out.get_pixel(95, 55).0, [40, 30, 20], "photo dot preserved");
+    }
+
+    #[test]
+    fn despeckle_parallel_matches_sequential_with_many_specks() {
+        // 100 isolated 2x2 specks so the >= 64 component threshold clears and
+        // the per-component fill computation actually runs in parallel.
+        let mut img = RgbImage::from_pixel(320, 320, Rgb([244, 244, 240]));
+        for k in 0..100u32 {
+            let x = 8 + (k % 10) * 30;
+            let y = 8 + (k / 10) * 30;
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    img.put_pixel(x + dx, y + dy, Rgb([95, 95, 95]));
+                }
+            }
+        }
+        let sequential = despeckle_isolated_paper_specks(&img, 9);
+        let parallel = {
+            let _guard = crate::parallel::RowParallelGuard::enable();
+            despeckle_isolated_paper_specks(&img, 9)
+        };
+        assert_eq!(sequential.as_raw(), parallel.as_raw());
+        // Sanity: specks are actually despeckled.
+        assert!(sequential.get_pixel(8, 8)[0] >= 230);
     }
 
     #[test]
