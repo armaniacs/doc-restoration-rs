@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-31
+
+### Added
+- Feature-gated stage timing profiler (`profile` feature, disabled by default) with
+  `doc_restoration::profile` (`scope`/`take`) and `bench_a4 --stages` to record per-stage
+  medians as JSON, plus `bench_a4 --hash` for output SHA-256 parity checks (PBI-46).
+  Default builds compile the instrumentation out (`profile_scope!` expands to the expression).
+
+### Changed
+- Classical 1x `whiten_paper_background` / `snap_near_white_paper` skip the identity
+  `BilinearMap` and read the analysis planes directly when the analysis and output sizes
+  match. Pixel output is bit-identical to v0.4.1 (SHA-256 parity verified for 1x/2x and
+  threads=1), while retired instructions drop about 6% and process CPU about 2% (PBI-47).
+
+### Notes
+- A fused RGB unpack + box blur experiment (PBI-48) measured slower (5.93ms -> 7.96ms) and
+  was not adopted; details are in `pbi/archive/2026-12-31-48-backlog-rgb-blur-fusion-results.md`.
+- No model changes: official `v0.1.0` ONNX models and `crates/doc-restoration/manifest.json`
+  are unchanged and remain compatible.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

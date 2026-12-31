@@ -4,6 +4,8 @@ use crate::classical::{
     box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, filter_isolated_binary_specks, rgb_luma,
     rgb_saturation,
 };
+#[allow(unused_imports)]
+use crate::profile_scope;
 use crate::types::{MaskStats, TextRegionConfig};
 
 /// Detects large dense dark/halftone regions (e.g. shaded exam maps, solid fills, photos)
@@ -14,88 +16,97 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
     if total < 500 || w < 16 || h < 16 {
         return (vec![false; total], vec![false; total]);
     }
-    let bg_tight = dilate_max_f32(lumas, w, h, 6);
-    let bg_wide = dilate_max_f32(lumas, w, h, 28);
-    let mut is_non_paper = vec![0.0f32; total];
-    // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands(&mut is_non_paper, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            *slot = if bg_wide[idx] - lumas[idx] >= 0.14 {
-                1.0
-            } else {
-                0.0
-            };
-        }
+    let bg_tight = profile_scope!("halftone.bg_tight", dilate_max_f32(lumas, w, h, 6));
+    let bg_wide = profile_scope!("halftone.bg_wide", dilate_max_f32(lumas, w, h, 28));
+    let dark_density = profile_scope!("halftone.non_paper_density", {
+        let mut is_non_paper = vec![0.0f32; total];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut is_non_paper, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let idx = y0 * w + i;
+                *slot = if bg_wide[idx] - lumas[idx] >= 0.14 {
+                    1.0
+                } else {
+                    0.0
+                };
+            }
+        });
+        box_blur_f32(&is_non_paper, w, h, 7)
     });
-    let dark_density = box_blur_f32(&is_non_paper, w, h, 7);
-    let mut core = vec![false; total];
-    crate::parallel::map_row_bands(&mut core, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            *slot = (bg_wide[idx] - bg_tight[idx]) >= 0.16 && dark_density[idx] >= 0.72;
-        }
+    let core = profile_scope!("halftone.core", {
+        let mut core = vec![false; total];
+        crate::parallel::map_row_bands(&mut core, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let idx = y0 * w + i;
+                *slot = (bg_wide[idx] - bg_tight[idx]) >= 0.16 && dark_density[idx] >= 0.72;
+            }
+        });
+        core
     });
 
     let mut visited = vec![false; total];
     let mut large_core = vec![false; total];
     let mut large_core_f32 = vec![0.0f32; total];
-    let mut queue = Vec::new();
-    for start in 0..total {
-        if !core[start] || visited[start] {
-            continue;
+    profile_scope!("halftone.bfs", {
+        let mut queue = Vec::new();
+        for start in 0..total {
+            if !core[start] || visited[start] {
+                continue;
+            }
+            visited[start] = true;
+            queue.clear();
+            queue.push(start);
+            let mut head = 0usize;
+            while head < queue.len() {
+                let cur = queue[head];
+                head += 1;
+                let cx = cur % w;
+                let cy = cur / w;
+                if cy > 0 {
+                    let n = cur - w;
+                    if core[n] && !visited[n] {
+                        visited[n] = true;
+                        queue.push(n);
+                    }
+                }
+                if cy + 1 < h {
+                    let n = cur + w;
+                    if core[n] && !visited[n] {
+                        visited[n] = true;
+                        queue.push(n);
+                    }
+                }
+                if cx > 0 {
+                    let n = cur - 1;
+                    if core[n] && !visited[n] {
+                        visited[n] = true;
+                        queue.push(n);
+                    }
+                }
+                if cx + 1 < w {
+                    let n = cur + 1;
+                    if core[n] && !visited[n] {
+                        visited[n] = true;
+                        queue.push(n);
+                    }
+                }
+            }
+            if queue.len() >= 500 {
+                for &idx in &queue {
+                    large_core[idx] = true;
+                    large_core_f32[idx] = 1.0;
+                }
+            }
         }
-        visited[start] = true;
-        queue.clear();
-        queue.push(start);
-        let mut head = 0usize;
-        while head < queue.len() {
-            let cur = queue[head];
-            head += 1;
-            let cx = cur % w;
-            let cy = cur / w;
-            if cy > 0 {
-                let n = cur - w;
-                if core[n] && !visited[n] {
-                    visited[n] = true;
-                    queue.push(n);
-                }
-            }
-            if cy + 1 < h {
-                let n = cur + w;
-                if core[n] && !visited[n] {
-                    visited[n] = true;
-                    queue.push(n);
-                }
-            }
-            if cx > 0 {
-                let n = cur - 1;
-                if core[n] && !visited[n] {
-                    visited[n] = true;
-                    queue.push(n);
-                }
-            }
-            if cx + 1 < w {
-                let n = cur + 1;
-                if core[n] && !visited[n] {
-                    visited[n] = true;
-                    queue.push(n);
-                }
-            }
-        }
-        if queue.len() >= 500 {
-            for &idx in &queue {
-                large_core[idx] = true;
-                large_core_f32[idx] = 1.0;
-            }
-        }
-    }
+    });
 
     if !large_core.iter().any(|&v| v) {
         return (large_core, vec![false; total]);
     }
-    let dilated = dilate_max_f32(&large_core_f32, w, h, 9);
-    let dilated_guard: Vec<bool> = dilated.into_iter().map(|v| v > 0.5).collect();
+    let dilated_guard = profile_scope!("halftone.guard_dilate", {
+        let dilated = dilate_max_f32(&large_core_f32, w, h, 9);
+        dilated.into_iter().map(|v| v > 0.5).collect()
+    });
     (large_core, dilated_guard)
 }
 
@@ -104,15 +115,19 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
 pub(crate) fn luma_and_halftone_planes(img: &RgbImage) -> (Vec<f32>, Vec<bool>, Vec<bool>) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let raw = img.as_raw();
-    let mut lumas = vec![0.0f32; w * h];
-    // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let p = (y0 * w + i) * 3;
-            *slot = rgb_luma([raw[p], raw[p + 1], raw[p + 2]]);
-        }
+    let lumas = profile_scope!("planes.luma", {
+        let mut lumas = vec![0.0f32; w * h];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let p = (y0 * w + i) * 3;
+                *slot = rgb_luma([raw[p], raw[p + 1], raw[p + 2]]);
+            }
+        });
+        lumas
     });
-    let (halftone_core, halftone_guard) = estimate_halftone_guard(&lumas, w, h);
+    let (halftone_core, halftone_guard) =
+        profile_scope!("halftone.total", estimate_halftone_guard(&lumas, w, h));
     (lumas, halftone_core, halftone_guard)
 }
 
@@ -173,39 +188,54 @@ pub(crate) fn estimate_text_mask_with_halftone(
         }
     };
     let raw = img.as_raw();
-    let mut seed = vec![0.0f32; total];
-    // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands(&mut seed, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            let y = y0 + i / w;
-            let x = i % w;
-            let y0n = y.saturating_sub(1);
-            let y1n = (y + 1).min(h - 1);
-            let x0 = x.saturating_sub(1);
-            let x1 = (x + 1).min(w - 1);
-            let gx = lumas[y * w + x1] - lumas[y * w + x0];
-            let gy = lumas[y1n * w + x] - lumas[y0n * w + x];
-            let grad = (gx * gx + gy * gy).sqrt();
-            let contrast = bg[idx] - lumas[idx];
-            let p = idx * 3;
-            let sat = rgb_saturation([raw[p], raw[p + 1], raw[p + 2]]);
-            let is_text = contrast >= cfg.contrast_threshold
-                && grad >= cfg.edge_threshold
-                && sat <= cfg.chroma_threshold;
-            if is_text && !halftone_guard[idx] {
-                *slot = 1.0;
+    let seed = profile_scope!("mask.seed", {
+        let mut seed = vec![0.0f32; total];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut seed, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let idx = y0 * w + i;
+                let y = y0 + i / w;
+                let x = i % w;
+                let y0n = y.saturating_sub(1);
+                let y1n = (y + 1).min(h - 1);
+                let x0 = x.saturating_sub(1);
+                let x1 = (x + 1).min(w - 1);
+                let gx = lumas[y * w + x1] - lumas[y * w + x0];
+                let gy = lumas[y1n * w + x] - lumas[y0n * w + x];
+                let grad = (gx * gx + gy * gy).sqrt();
+                let contrast = bg[idx] - lumas[idx];
+                let p = idx * 3;
+                let sat = rgb_saturation([raw[p], raw[p + 1], raw[p + 2]]);
+                let is_text = contrast >= cfg.contrast_threshold
+                    && grad >= cfg.edge_threshold
+                    && sat <= cfg.chroma_threshold;
+                if is_text && !halftone_guard[idx] {
+                    *slot = 1.0;
+                }
             }
-        }
+        });
+        seed
     });
 
     // Drop isolated margin dust seeds before dilating so the mask overlay stays clean.
-    let seed = filter_isolated_binary_specks(&seed, w, h, 6, 10);
+    let seed = profile_scope!(
+        "mask.filter_specks",
+        filter_isolated_binary_specks(&seed, w, h, 6, 10)
+    );
 
     // Keep detected stroke cores at full weight (1.0) and feather only outward.
-    let core = dilate_max_f32(&seed, w, h, cfg.dilate_radius);
-    let expanded = dilate_max_f32(&core, w, h, cfg.feather_radius);
-    let halo = box_blur_f32(&expanded, w, h, cfg.feather_radius);
+    let core = profile_scope!(
+        "mask.dilate_core",
+        dilate_max_f32(&seed, w, h, cfg.dilate_radius)
+    );
+    let expanded = profile_scope!(
+        "mask.dilate_feather",
+        dilate_max_f32(&core, w, h, cfg.feather_radius)
+    );
+    let halo = profile_scope!(
+        "mask.halo_blur",
+        box_blur_f32(&expanded, w, h, cfg.feather_radius)
+    );
 
     let mut mask = GrayImage::new(w_u32, h_u32);
     // Point-wise per pixel write with a per-band (partial sum, high count)
@@ -214,24 +244,27 @@ pub(crate) fn estimate_text_mask_with_halftone(
     // `mean_weight` combines the per-band partial sums in band order, which
     // may round differently from one global sequential sum (v0.4.0).
     let mask_raw: &mut [u8] = &mut mask;
-    let band_stats = crate::parallel::map_row_bands_summarize(mask_raw, w, |y0, band| {
-        let mut sum = 0.0f32;
-        let mut count_high = 0usize;
-        for (i, px) in band.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            let clamped = if halftone_core[idx] {
-                0.0
-            } else {
-                core[idx].max(halo[idx]).clamp(0.0, 1.0)
-            };
-            sum += clamped;
-            if clamped >= 0.5 {
-                count_high += 1;
+    let band_stats = profile_scope!(
+        "mask.reduce",
+        crate::parallel::map_row_bands_summarize(mask_raw, w, |y0, band| {
+            let mut sum = 0.0f32;
+            let mut count_high = 0usize;
+            for (i, px) in band.iter_mut().enumerate() {
+                let idx = y0 * w + i;
+                let clamped = if halftone_core[idx] {
+                    0.0
+                } else {
+                    core[idx].max(halo[idx]).clamp(0.0, 1.0)
+                };
+                sum += clamped;
+                if clamped >= 0.5 {
+                    count_high += 1;
+                }
+                *px = (clamped * 255.0).round() as u8;
             }
-            *px = (clamped * 255.0).round() as u8;
-        }
-        (sum, count_high)
-    });
+            (sum, count_high)
+        })
+    );
     let mut sum = 0.0f32;
     let mut count_high = 0usize;
     for (partial_sum, partial_high) in band_stats {
