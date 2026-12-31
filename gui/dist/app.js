@@ -3,7 +3,7 @@ const { listen } = window.__TAURI__.event;
 const openDialog = (opts) => window.__TAURI__.dialog.open(opts);
 const saveDialog = (opts) => window.__TAURI__.dialog.save(opts);
 
-const SUPPORTED_EXT = [".pdf", ".png", ".jpg", ".jpeg"];
+const SUPPORTED_EXT = [".pdf", ".png", ".jpg", ".jpeg", ".webp"];
 const STRENGTH_LABELS = { mild: "弱", standard: "標準", crisp: "くっきり" };
 
 const state = {
@@ -408,7 +408,7 @@ async function pickAndAddFiles() {
   }
   const selected = await openDialog({
     multiple: true,
-    filters: [{ name: "PDF / 画像", extensions: ["pdf", "png", "jpg", "jpeg"] }],
+    filters: [{ name: "PDF / 画像", extensions: ["pdf", "png", "jpg", "jpeg", "webp"] }],
   });
   if (selected) {
     await openFiles(selected);
@@ -489,9 +489,17 @@ async function runExport(singlePage) {
     singlePage: singlePage ?? null,
   });
   const ext = defaultPath.split(".").pop().toLowerCase();
+  const filters =
+    ext === "pdf"
+      ? [{ name: "PDF", extensions: ["pdf"] }]
+      : [
+          { name: "PNG", extensions: ["png"] },
+          { name: "JPEG", extensions: ["jpg", "jpeg"] },
+          { name: "WebP", extensions: ["webp"] },
+        ];
   const target = await saveDialog({
     defaultPath,
-    filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    filters,
   });
   if (!target) {
     return;

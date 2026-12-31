@@ -12,7 +12,7 @@ use doc_restoration_cli::{
 #[command(
     name = "doc-restoration",
     version,
-    about = "Pure-Rust text-first 1x/2x document restoration CLI for PDF, JPEG, and PNG"
+    about = "Pure-Rust text-first 1x/2x document restoration CLI for PDF, JPEG, PNG, and WebP"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -88,6 +88,7 @@ fn build_restore_options(
     pages: Option<String>,
     dpi: f32,
     jpeg_quality: u8,
+    webp_quality: u8,
 ) -> RestoreOptions {
     let mut classical = ClassicalConfig::from_preset(strength.into());
     if no_despeckle {
@@ -105,6 +106,7 @@ fn build_restore_options(
         classical,
         dpi,
         jpeg_quality,
+        webp_quality,
         pages,
         ..RestoreOptions::default()
     }
@@ -119,7 +121,7 @@ enum Commands {
         json: bool,
     },
 
-    /// Restore a PDF, JPEG, or PNG file.
+    /// Restore a PDF, JPEG, PNG, or WebP file.
     Restore {
         input: PathBuf,
         #[arg(short = 'o', long = "output")]
@@ -150,6 +152,8 @@ enum Commands {
         dpi: f32,
         #[arg(long = "jpeg-quality", default_value_t = 90)]
         jpeg_quality: u8,
+        #[arg(long = "webp-quality", default_value_t = 90)]
+        webp_quality: u8,
     },
 
     /// Compare multiple restoration methods side by side for visual inspection.
@@ -229,6 +233,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
             pages,
             dpi,
             jpeg_quality,
+            webp_quality,
         } => {
             let method_choice = match method {
                 CliMethod::Original => MethodChoice::Original,
@@ -257,6 +262,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
                 pages,
                 dpi,
                 jpeg_quality,
+                webp_quality,
             );
             let summary = restore_file(&input, &output, &opts, None, |ev| {
                 eprintln!("[{}/{}] {}", ev.current_page, ev.total_pages, ev.phase);
@@ -300,6 +306,7 @@ fn run(cli: Cli) -> Result<(), AppError> {
                 pages,
                 dpi,
                 RestoreOptions::default().jpeg_quality,
+                RestoreOptions::default().webp_quality,
             );
             let summary = compare_file(&input, &output_dir, &parsed_methods, &opts, |ev| {
                 eprintln!("[{}/{}] {}", ev.current_page, ev.total_pages, ev.phase);
@@ -344,6 +351,7 @@ mod tests {
             Some("1-2".to_string()),
             200.0,
             90,
+            90,
         );
         let compare_like = build_restore_options(
             MethodChoice::Classical,
@@ -355,6 +363,7 @@ mod tests {
             Some("1-2".to_string()),
             200.0,
             RestoreOptions::default().jpeg_quality,
+            RestoreOptions::default().webp_quality,
         );
         assert_eq!(
             serde_json::to_value(&restore_like).unwrap(),

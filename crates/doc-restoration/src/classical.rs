@@ -435,13 +435,37 @@ fn label_components(
 /// would cost more than the ring aggregation it saves.
 const MIN_PAR_COMPONENTS: usize = 64;
 
+/// Precomputed planes produced while despeckling, reusable only when the
+/// returned image is pixel-identical to the input (no speck was removed).
+pub(crate) struct DespecklePlanes {
+    pub lumas: Vec<f32>,
+    pub paper_bg12: Vec<f32>,
+}
+
+/// Result of despeckling: the output image plus the planes computed on its way
+/// when the image was returned unchanged.
+pub(crate) struct DespeckleResult {
+    pub image: RgbImage,
+    pub unchanged_planes: Option<DespecklePlanes>,
+}
+
 /// Removes isolated tiny dark achromatic components surrounded by bright neutral paper,
 /// preserving real text strokes, nearby punctuation/dakuten, and photos/halftones.
-pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -> RgbImage {
+///
+/// Additionally returns the luma plane and radius-12 paper background plane
+/// when the image was returned unchanged so the caller can reuse them instead
+/// of recomputing the same work.
+pub(crate) fn despeckle_isolated_paper_specks_with_planes(
+    img: &RgbImage,
+    max_area: usize,
+) -> DespeckleResult {
     let (w_u32, h_u32) = img.dimensions();
     let (w, h) = (w_u32 as usize, h_u32 as usize);
     if max_area == 0 || w < 8 || h < 8 {
-        return img.clone();
+        return DespeckleResult {
+            image: img.clone(),
+            unchanged_planes: None,
+        };
     }
 
     let total = w * h;
@@ -476,7 +500,13 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
     let (major_mask, small) =
         profile_scope!("despeckle.label", label_components(&cand, w, h, max_area));
     if small.is_empty() {
-        return img.clone();
+        return DespeckleResult {
+            image: img.clone(),
+            unchanged_planes: Some(DespecklePlanes {
+                lumas,
+                paper_bg12: paper_bg,
+            }),
+        };
     }
 
     let near_major = profile_scope!(
@@ -580,7 +610,10 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
             }
         }
     });
-    out
+    DespeckleResult {
+        image: out,
+        unchanged_planes: None,
+    }
 }
 
 /// Filters isolated tiny components from a binary `f32` mask when no major component lies nearby.
@@ -746,6 +779,84 @@ pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usi
     out
 }
 
+/// Horizontal sliding-window maximum of one row (`radius` clamped at edges).
+/// The interior uses a fixed tap count per radius so LLVM can vectorize across
+/// uncompressed columns. Inputs are finite f32 planes.
+#[inline]
+fn dilate_max_row(src_row: &[f32], out_row: &mut [f32], radius: usize) {
+    let width = src_row.len();
+    debug_assert_eq!(width, out_row.len());
+    if width <= 2 * radius {
+        for (x, slot) in out_row.iter_mut().enumerate() {
+            let lo = x.saturating_sub(radius);
+            let hi = (x + radius + 1).min(width);
+            let mut m = src_row[lo];
+            for &v in &src_row[lo..hi] {
+                if v > m {
+                    m = v;
+                }
+            }
+            *slot = m;
+        }
+        return;
+    }
+    for (x, slot) in out_row.iter_mut().enumerate().take(radius) {
+        let hi = x + radius + 1;
+        let mut m = src_row[0];
+        for &v in &src_row[..hi] {
+            if v > m {
+                m = v;
+            }
+        }
+        *slot = m;
+    }
+    let inner_end = width - radius;
+    match radius {
+        1 => {
+            for x in 1..inner_end {
+                let a = src_row[x - 1].max(src_row[x]);
+                out_row[x] = a.max(src_row[x + 1]);
+            }
+        }
+        2 => {
+            for x in 2..inner_end {
+                let a = src_row[x - 2].max(src_row[x - 1]);
+                let b = src_row[x].max(src_row[x + 1]);
+                out_row[x] = a.max(b).max(src_row[x + 2]);
+            }
+        }
+        3 => {
+            for x in 3..inner_end {
+                let a = src_row[x - 3].max(src_row[x - 2]).max(src_row[x - 1]);
+                let b = src_row[x].max(src_row[x + 1]).max(src_row[x + 2]);
+                out_row[x] = a.max(b).max(src_row[x + 3]);
+            }
+        }
+        _ => {
+            for x in radius..inner_end {
+                let mut m = src_row[x - radius];
+                for k in 1..=2 * radius {
+                    let v = src_row[x - radius + k];
+                    if v > m {
+                        m = v;
+                    }
+                }
+                out_row[x] = m;
+            }
+        }
+    }
+    for (x, slot) in out_row.iter_mut().enumerate().skip(inner_end) {
+        let lo = x - radius;
+        let mut m = src_row[lo];
+        for &v in &src_row[lo..] {
+            if v > m {
+                m = v;
+            }
+        }
+        *slot = m;
+    }
+}
+
 /// Direct separable maximum filter for small radii (`1..=3`): one fused pass
 /// per row band that first max-combines `2r+1` horizontal taps into extended
 /// band rows, then reduces `2r+1` of those rows vertically. For tiny windows
@@ -767,17 +878,7 @@ fn dilate_max_f32_small(src: &[f32], width: usize, height: usize, radius: usize)
         for (i, y) in (y_lo..y_hi).enumerate() {
             let src_row = &src[y * width..(y + 1) * width];
             let h_row = &mut hrows[i * width..(i + 1) * width];
-            for (x, slot) in h_row.iter_mut().enumerate() {
-                let lo = x.saturating_sub(radius);
-                let hi = (x + radius + 1).min(width);
-                let mut m = src_row[lo];
-                for &v in &src_row[lo..hi] {
-                    if v > m {
-                        m = v;
-                    }
-                }
-                *slot = m;
-            }
+            dilate_max_row(src_row, h_row, radius);
         }
         // Vertical reduce over the (clamped) 2r+1 hrows rows per output row.
         for y in y0..y0 + rows {
@@ -822,6 +923,11 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
             dilate_max_f32_small(src, width, height, radius)
         );
     }
+    dilate_max_f32_vhg(src, width, height, radius)
+}
+
+/// van Herk / Gil-Werman block-decomposition maximum filter (any radius).
+fn dilate_max_f32_vhg(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     let block = radius * 2 + 1;
     // Band height for every plane pass: tall enough to amortize per-band
     // re-reads (< block rows) and dispatches, fine enough for load balance.
@@ -1137,15 +1243,19 @@ pub(crate) fn restore_classical_1x(
     img: &RgbImage,
     cfg: &ClassicalConfig,
     precomputed_lumas: Option<&[f32]>,
+    precomputed_bg: Option<&[f32]>,
 ) -> RgbImage {
-    restore_classical_with_scale(img, cfg, 1, None, precomputed_lumas)
+    restore_classical_with_scale(img, cfg, 1, precomputed_bg, precomputed_lumas)
 }
 
 /// Print-like deterministic classical enhancement at 2x resolution.
+/// `precomputed_bg_1x` may carry a radius-`cfg.blur_radius` background plane on
+/// the 1x input grid (e.g. reused from despeckle) to skip the background estimate.
 pub(crate) fn restore_classical_2x(
     img: &RgbImage,
     cfg: &ClassicalConfig,
     precomputed_lumas_1x: Option<&[f32]>,
+    precomputed_bg_1x: Option<&[f32]>,
 ) -> RgbImage {
     let (w_u32, h_u32) = img.dimensions();
     let (w, h) = (w_u32 as usize, h_u32 as usize);
@@ -1160,13 +1270,23 @@ pub(crate) fn restore_classical_2x(
             &owned_lumas_1x
         }
     };
-    let bg_1x = profile_scope!(
-        "classical.bg_estimate",
-        estimate_paper_bg_f32(lumas_1x, w, h, cfg.blur_radius)
-    );
+    let owned_bg_1x;
+    let bg_1x: &[f32] = match precomputed_bg_1x {
+        Some(bg) => {
+            debug_assert_eq!(bg.len(), w * h);
+            bg
+        }
+        None => {
+            owned_bg_1x = profile_scope!(
+                "classical.bg_estimate",
+                estimate_paper_bg_f32(lumas_1x, w, h, cfg.blur_radius)
+            );
+            &owned_bg_1x
+        }
+    };
     let bg_2x = profile_scope!(
         "classical.bg_upsample",
-        upsample_bilinear_f32(&bg_1x, w, h, w * 2, h * 2)
+        upsample_bilinear_f32(bg_1x, w, h, w * 2, h * 2)
     );
     let upscaled = profile_scope!("classical.upscale2x", upscale_rgb_catrom_2x(img));
     restore_classical_with_scale(&upscaled, cfg, 2, Some(&bg_2x), None)
@@ -1192,8 +1312,8 @@ mod tests {
     fn classical_1x_preserves_size_is_deterministic_and_darkens_faded_stroke() {
         let input = faded_text_patch();
         let cfg = ClassicalConfig::default();
-        let out_a = restore_classical_1x(&input, &cfg, None);
-        let out_b = restore_classical_1x(&input, &cfg, None);
+        let out_a = restore_classical_1x(&input, &cfg, None, None);
+        let out_b = restore_classical_1x(&input, &cfg, None, None);
         assert_eq!(out_a.dimensions(), input.dimensions());
         assert_eq!(out_a.as_raw(), out_b.as_raw());
 
@@ -1212,17 +1332,20 @@ mod tests {
             &input,
             &ClassicalConfig::from_preset(ClassicalPreset::Mild),
             None,
+            None,
         )
         .get_pixel(20, 12)[0];
         let std_v = restore_classical_1x(
             &input,
             &ClassicalConfig::from_preset(ClassicalPreset::Standard),
             None,
+            None,
         )
         .get_pixel(20, 12)[0];
         let crisp = restore_classical_1x(
             &input,
             &ClassicalConfig::from_preset(ClassicalPreset::Crisp),
+            None,
             None,
         )
         .get_pixel(20, 12)[0];
@@ -1237,7 +1360,7 @@ mod tests {
         let input = faded_text_patch();
         let cfg = ClassicalConfig::default();
         let orig = upscale_original_2x(&input);
-        let out = restore_classical_2x(&input, &cfg, None);
+        let out = restore_classical_2x(&input, &cfg, None, None);
         assert_eq!(orig.dimensions(), (80, 48));
         assert_eq!(out.dimensions(), (80, 48));
 
@@ -1249,6 +1372,28 @@ mod tests {
             out_bg >= 248.0 && out_ink < 95.0 && (out_bg - out_ink) > (orig_bg - orig_ink) + 60.0,
             "expected crisp 2x contrast: orig=({orig_bg},{orig_ink}), out=({out_bg},{out_ink})"
         );
+    }
+
+    #[test]
+    fn dilate_max_row_matches_naive_for_edges_and_narrow_rows() {
+        for width in [1usize, 2, 3, 5, 9, 37] {
+            let row: Vec<f32> = (0..width)
+                .map(|i| ((i * 7 + 3) % 11) as f32 / 11.0)
+                .collect();
+            for radius in [1usize, 2, 3, 4] {
+                let mut out = vec![0.0f32; width];
+                dilate_max_row(&row, &mut out, radius);
+                for (x, &got) in out.iter().enumerate() {
+                    let lo = x.saturating_sub(radius);
+                    let hi = (x + radius + 1).min(width);
+                    let want = row[lo..hi]
+                        .iter()
+                        .copied()
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    assert_eq!(got, want, "width={width} radius={radius} x={x}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1355,7 +1500,7 @@ mod tests {
         }
         img.put_pixel(95, 55, Rgb([40, 30, 20]));
 
-        let out = despeckle_isolated_paper_specks(&img, 9);
+        let out = despeckle_isolated_paper_specks_with_planes(&img, 9).image;
         assert!(out.get_pixel(10, 10)[0] >= 230, "1x1 speck must be removed");
         assert!(out.get_pixel(21, 19)[0] >= 230, "3x3 speck must be removed");
         assert_eq!(out.get_pixel(51, 45).0, [50, 50, 50], "glyph preserved");
@@ -1365,6 +1510,35 @@ mod tests {
             "punctuation preserved"
         );
         assert_eq!(out.get_pixel(95, 55).0, [40, 30, 20], "photo dot preserved");
+    }
+
+    #[test]
+    fn despeckle_returns_unchanged_planes_only_when_image_is_unchanged() {
+        // Speck-free page: image is returned unchanged and planes are reusable.
+        let mut clean = RgbImage::from_pixel(96, 80, Rgb([244, 244, 240]));
+        for y in 20..60 {
+            for x in 30..34 {
+                clean.put_pixel(x, y, Rgb([50, 50, 50]));
+            }
+        }
+        let result = despeckle_isolated_paper_specks_with_planes(&clean, 9);
+        assert_eq!(result.image.as_raw(), clean.as_raw());
+        let planes = result
+            .unchanged_planes
+            .expect("unchanged image must expose reusable planes");
+        assert_eq!(planes.lumas.len(), 96 * 80);
+        assert_eq!(planes.paper_bg12.len(), 96 * 80);
+        // Planes must match the standalone computation bit for bit.
+        let lumas: Vec<f32> = clean.pixels().map(|p| rgb_luma(p.0)).collect();
+        assert_eq!(planes.lumas, lumas);
+        assert_eq!(planes.paper_bg12, estimate_paper_bg_f32(&lumas, 96, 80, 12));
+
+        // Speck present: image changes and planes must not be advertised as reusable.
+        let mut speckled = clean.clone();
+        speckled.put_pixel(8, 8, Rgb([90, 90, 90]));
+        let result = despeckle_isolated_paper_specks_with_planes(&speckled, 9);
+        assert!(result.image.get_pixel(8, 8)[0] >= 230);
+        assert!(result.unchanged_planes.is_none());
     }
 
     #[test]
@@ -1381,10 +1555,10 @@ mod tests {
                 }
             }
         }
-        let sequential = despeckle_isolated_paper_specks(&img, 9);
+        let sequential = despeckle_isolated_paper_specks_with_planes(&img, 9).image;
         let parallel = {
             let _guard = crate::parallel::RowParallelGuard::enable();
-            despeckle_isolated_paper_specks(&img, 9)
+            despeckle_isolated_paper_specks_with_planes(&img, 9).image
         };
         assert_eq!(sequential.as_raw(), parallel.as_raw());
         // Sanity: specks are actually despeckled.
@@ -1596,7 +1770,7 @@ mod tests {
     fn despeckle_disabled_when_max_area_is_zero() {
         let mut img = RgbImage::from_pixel(40, 40, Rgb([244, 244, 240]));
         img.put_pixel(15, 15, Rgb([80, 80, 80]));
-        let out = despeckle_isolated_paper_specks(&img, 0);
+        let out = despeckle_isolated_paper_specks_with_planes(&img, 0).image;
         assert_eq!(out.get_pixel(15, 15).0, [80, 80, 80]);
     }
 
@@ -1605,9 +1779,12 @@ mod tests {
         let cfg = ClassicalConfig::default();
         for (w, h) in [(1, 1), (4, 3)] {
             let tiny = RgbImage::from_pixel(w, h, Rgb([200, 200, 200]));
-            assert_eq!(restore_classical_1x(&tiny, &cfg, None).dimensions(), (w, h));
             assert_eq!(
-                restore_classical_2x(&tiny, &cfg, None).dimensions(),
+                restore_classical_1x(&tiny, &cfg, None, None).dimensions(),
+                (w, h)
+            );
+            assert_eq!(
+                restore_classical_2x(&tiny, &cfg, None, None).dimensions(),
                 (w * 2, h * 2)
             );
         }

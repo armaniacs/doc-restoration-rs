@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] - 2027-01-01
+
+### Added
+- WebP image input and output in the CLI and GUI (PBI-49): CLI `inspect` / `restore` /
+  `compare` accept `.webp` files, `restore -o out.webp` writes lossy WebP via the pure-Rust
+  `webp-lossy` encoder, and `--webp-quality` (default 90, 1..=100) controls quality. The GUI
+  opens `.webp` files and offers PNG / JPEG / WebP filters in the export dialog; the existing
+  quality field is shared as "JPEG / WebP quality". WebP image output is single-page only,
+  matching PNG/JPEG. The core `doc-restoration` crate stays format-agnostic and the default
+  build remains pure Rust.
+
+### Changed
+- Classical pipeline throughput (PBI-51 and PBI-52, A4 150 DPI single page, Apple Silicon):
+  1x median 98.4ms -> 80.5ms (about -18%, interleaved A/B rounds) with bit-identical output.
+  - Small-radius max filter (`dilate_max_f32_small`, r = 1..=3): the horizontal pass now
+    splits edges/interior and uses fixed tap counts per radius, letting LLVM vectorize; the
+    single-plane microbenchmark improves r=1 1.99ms -> 0.98ms, r=2 2.53ms -> 1.38ms,
+    r=3 3.22ms -> 2.00ms. The van Herk / Gil-Werman body is split into
+    `dilate_max_f32_vhg`; the r <= 3 switch point was re-measured and kept.
+  - Paper background reuse: when despeckle leaves the image unchanged it returns the luma
+    plane and radius-12 paper background it computed, and the restorer reuses them for
+    halftone masking and classical restoration (only when `ClassicalConfig::blur_radius == 12`,
+    e.g. the Mild/Standard presets). When specks were removed or the radius differs, the
+    background is recomputed from the post-despeckle image as before.
+
+### Notes
+- `webp-lossy` 0.2.0 (MIT OR Apache-2.0) and `image-webp` (MIT OR Apache-2.0) are newly
+  recorded in `NOTICE`. Existing PNG/JPEG/PDF output behavior is unchanged.
+- A fused box_blur experiment (PBI-50) was rejected after parallel A/B showed no gain or a
+  regression (1.47ms split vs 1.51-1.62ms fused); details are in
+  `pbi/archive/2027-01-01-50-backlog-box-blur-fused-bands-results.md`.
+
 ## [0.4.2] - 2026-12-31
 
 ### Added

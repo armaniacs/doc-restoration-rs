@@ -110,12 +110,11 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
     (large_core, dilated_guard)
 }
 
-/// Computes luminance, halftone core, and halftone guard planes for `img` once so
-/// mask estimation and background protection share the same preprocessing inputs.
-pub(crate) fn luma_and_halftone_planes(img: &RgbImage) -> (Vec<f32>, Vec<bool>, Vec<bool>) {
+/// Computes the normalized Rec. 709 luminance plane of `img`.
+pub(crate) fn compute_luma_plane(img: &RgbImage) -> Vec<f32> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let raw = img.as_raw();
-    let lumas = profile_scope!("planes.luma", {
+    profile_scope!("planes.luma", {
         let mut lumas = vec![0.0f32; w * h];
         // Point-wise per pixel: banding cannot change any result.
         crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
@@ -125,9 +124,20 @@ pub(crate) fn luma_and_halftone_planes(img: &RgbImage) -> (Vec<f32>, Vec<bool>, 
             }
         });
         lumas
-    });
-    let (halftone_core, halftone_guard) =
-        profile_scope!("halftone.total", estimate_halftone_guard(&lumas, w, h));
+    })
+}
+
+/// Computes the halftone core and guard planes from a luminance plane.
+pub(crate) fn halftone_guard_planes(lumas: &[f32], w: usize, h: usize) -> (Vec<bool>, Vec<bool>) {
+    profile_scope!("halftone.total", estimate_halftone_guard(lumas, w, h))
+}
+
+/// Computes luminance, halftone core, and halftone guard planes for `img` once so
+/// mask estimation and background protection share the same preprocessing inputs.
+pub(crate) fn luma_and_halftone_planes(img: &RgbImage) -> (Vec<f32>, Vec<bool>, Vec<bool>) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let lumas = compute_luma_plane(img);
+    let (halftone_core, halftone_guard) = halftone_guard_planes(&lumas, w, h);
     (lumas, halftone_core, halftone_guard)
 }
 

@@ -1,6 +1,6 @@
 # doc-restoration-rs
 
-スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
+スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG・WebP）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
 > 現在のステータス: **`v0.4.2` 公開済み（crates.io `doc-restoration = "=0.4.2"`・GitHub Release `v0.4.2` / 公式モデル `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`（図版保護つき印刷向け紙地白化 `BackgroundPolicy::WhitenPaper` 既定）、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。v0.4.0 で古典パイプラインを 1x -23.0% / 2x -54.7% に高速化し、v0.4.1 で GUI e2e smoke の負荷時タイムアウトを対策、v0.4.2 でステージ内訳の恒久計測（`profile` feature と `bench_a4 --stages` / `--hash`）と、v0.4.1 と画素完全一致の 1x 恒等 BilinearMap fast path を追加しました。リリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
 
@@ -9,14 +9,14 @@
 - **人間目視主軸・OCR は副次的**: 目指すのは「本番の印刷物のようにくっきり・はっきりした文字」です。OCR 認識率の向上は副次的な恩恵と位置づけ、ラウンド 1 の OCR・字形忠実度（H3）・保護指標は、字形破綻や図版劣化を自動検知する安全ガードとして活用します
 - **文字優先（Text-First）と図版保護**: 文字領域と非文字領域（写真・図版・網掛け・余白）をソフトマスクで分離してフェザー合成し、文字はくっきり整えつつ図版や写真の不自然な破綻を防ぎます。誤読の焼き付きリスクがあるテキスト条件付き生成・再描画は採用しません
 - **1x 復元と 2x 超解像の両対応**: 同一解像度での鮮鋭化・濃淡復元（1x）と、低解像度スキャンの高精細化（2x 超解像）の両方を扱い、PDF 出力では 2x 時も元の物理ページ寸法（pt）を維持して実効解像度を 2 倍にします
-- **CLI と GUI を同梱**: PDF・JPEG・PNG を読み込み、原本・古典処理・1x/2x モデル・文字優先/全頁一様をスライダー分割・並列表示・マスクオーバーレイ・物理座標同期ズームで直接見比べられる CLI（`doc-restoration-cli`）と Tauri v2 デスクトップ GUI（`doc-restoration-gui`）を同梱します
+- **CLI と GUI を同梱**: PDF・JPEG・PNG・WebP を読み込み、原本・古典処理・1x/2x モデル・文字優先/全頁一様をスライダー分割・並列表示・マスクオーバーレイ・物理座標同期ズームで直接見比べられる CLI（`doc-restoration-cli`）と Tauri v2 デスクトップ GUI（`doc-restoration-gui`）を同梱します
 - **独立 Rust ライブラリと `pdfukei` 連携**: コア推論ライブラリ `crates/doc-restoration` は `pdfukei` や PDF/CLI/GUI に依存しない純 Rust クレート（`MIT OR Apache-2.0`、モデル重みは tarball 外・固定 URL/SHA-256）として公開します。`pdfukei` 側の製品統合（PBI-26）は [pdfukei リポジトリの PBI-26](https://github.com/armaniacs/pdfukei/blob/main/pbi/2026-12-20-26-backlog-pdfukei-learned-restoration-integration.md) で追跡し、**`pdfukei` 0.10.0 以降での利用を予定**します（0.9.9 には含めない）
 - **論文・学会発表は任意**: 学会発表・論文・技術記事は主目的としません。利用可能な実装・評価基盤・ドキュメントを優先し、価値ある成果が得られた場合のみ任意で行います（PBI-27・ON HOLD）
 
 ## 構成（3 メンバ Cargo Workspace）
 
 - `crates/doc-restoration`: 公開純 Rust ライブラリ（1x/2x 抽象、印刷物調古典処理、文字優先マスク・網掛け保護・フェザー合成、無彩色色転びクランプ、`ModelManifest` SHA-256 検証、`tract-onnx 0.23` 推論。`pdfukei`/PDF/CLI/GUI 非依存）
-- `crates/doc-restoration-cli`: 共有アプリ層（純 Rust PDF/JPEG/PNG 入出力・オプション検証・進捗通知）＋ CLI バイナリ（`restore` / `compare` / `inspect`）
+- `crates/doc-restoration-cli`: 共有アプリ層（純 Rust PDF/JPEG/PNG/WebP 入出力・オプション検証・進捗通知）＋ CLI バイナリ（`restore` / `compare` / `inspect`）
 - `gui/src-tauri` + `gui/dist/`: Tauri v2 デスクトップ GUI（ゼロビルド Vanilla HTML/CSS/ES Modules、Node/npm 不使用）
 - `research/doc-restoration/`: Python 研究コード・合成データ生成・学習・自動安全ガード評価（隔離維持）
 
@@ -110,7 +110,7 @@ ONNX モデルの検証は `Restorer` 内で初回解決時に 1 回だけ行わ
 ### ラウンド 2（現行主シーケンス: 器を先に立ち上げ、目視ループで磨く）
 
 1. **PBI-34**: Cargo Workspace と純 Rust コアライブラリ `doc-restoration` の先行構築（1x/2x・印刷物調古典・文字優先マスク＋フェザー合成・ローカル ONNX）
-2. **PBI-35**: 純 Rust PDF/JPEG/PNG パイプラインと CLI（`restore` / `compare` / `inspect`、2x 物理寸法維持 PDF 再構成）
+2. **PBI-35**: 純 Rust PDF/JPEG/PNG/WebP パイプラインと CLI（`restore` / `compare` / `inspect`、2x 物理寸法維持 PDF 再構成）
 3. **PBI-36**: Tauri v2 目視評価デスクトップ GUI（D&D・A/B 分割/並列/マスク表示・物理同期ズーム・書き出し・配布基盤）
 4. **PBI-37**: 印刷物品質・文字優先の 1x/2x モデル再設計・学習・人間目視評価（OCR/H3/保護指標は自動安全ガードとして併用）
    - 連携拡張: **PBI-31**（文字優先領域検出の高度化・縦書き経路）、**PBI-32**（権利クリーンな実プリント→実スキャン目視評価セット）
@@ -134,6 +134,7 @@ ONNX モデルの検証は `Restorer` 内で初回解決時に 1 回だけ行わ
 cargo run -p doc-restoration-cli -- inspect path/to/input.pdf
 cargo run -p doc-restoration-cli -- restore path/to/input.pdf -o out-2x.pdf --scale 2x --method classical --region text-first
 cargo run -p doc-restoration-cli -- restore path/to/input.pdf -o out-kept.pdf --scale 2x --method classical --region text-first --no-whiten-bg
+cargo run -p doc-restoration-cli -- restore path/to/input.webp -o out.webp --webp-quality 90 --scale 1x --method classical --region text-first
 cargo run -p doc-restoration-cli -- compare path/to/input.pdf -o compare-out --methods original,classical --scale 1x
 
 # デスクトップ GUI（Tauri v2・ゼロビルド gui/dist/）
