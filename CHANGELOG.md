@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] - 2027-01-01
+
 ### Added
 - WebP image input and output in the CLI and GUI (PBI-49): CLI `inspect` / `restore` /
   `compare` accept `.webp` files, `restore -o out.webp` writes lossy WebP via the pure-Rust
