@@ -20,6 +20,17 @@
 //! assert_eq!((res.image.width(), res.image.height()), (32, 32));
 //! ```
 
+/// Times `$expr` as a named stage when the `profile` feature is enabled.
+/// With the default feature set this expands to `$expr` with no runtime cost.
+macro_rules! profile_scope {
+    ($name:literal, $expr:expr) => {{
+        #[cfg(feature = "profile")]
+        let _profile_scope_guard = $crate::profile::scope($name);
+        $expr
+    }};
+}
+pub(crate) use profile_scope;
+
 mod classical;
 pub mod error;
 mod interp;
@@ -28,6 +39,8 @@ mod mask;
 mod onnx;
 mod paper;
 mod parallel;
+#[cfg(feature = "profile")]
+pub mod profile;
 pub mod restorer;
 #[cfg(all(test, feature = "tract"))]
 mod test_support;

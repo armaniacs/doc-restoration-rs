@@ -16,6 +16,8 @@ use crate::mask::{
 };
 use crate::onnx::{ModelResolver, OnnxExecution, PlanCache};
 use crate::paper::{analyze_paper_and_protection, snap_near_white_paper, whiten_paper_background};
+#[allow(unused_imports)]
+use crate::profile_scope;
 use crate::types::{
     BackgroundPolicy, MaskStats, ModelSpec, RegionPolicy, RestorationMethod, RestorationResult,
     RestoreRequest, RestorerConfig, ScaleMode, TextRegionConfig,
@@ -74,7 +76,7 @@ impl Restorer {
         // execution for callers that need it.
         let _row_parallel = (self.cfg.threads != 1).then(crate::parallel::RowParallelGuard::enable);
         let start = Instant::now();
-        let rgb = img.to_rgb8();
+        let rgb = profile_scope!("restorer.to_rgb8", img.to_rgb8());
         self.check_pixel_limit(&rgb)?;
 
         let onnx_execution: Option<OnnxExecution> =
@@ -98,9 +100,12 @@ impl Restorer {
         }
 
         let working_rgb: Cow<'_, RgbImage> = match &req.method {
-            RestorationMethod::Classical(ccfg) if ccfg.despeckle_max_area > 0 => Cow::Owned(
-                despeckle_isolated_paper_specks(&rgb, ccfg.despeckle_max_area),
-            ),
+            RestorationMethod::Classical(ccfg) if ccfg.despeckle_max_area > 0 => {
+                Cow::Owned(profile_scope!(
+                    "restorer.despeckle",
+                    despeckle_isolated_paper_specks(&rgb, ccfg.despeckle_max_area)
+                ))
+            }
             _ => Cow::Borrowed(&rgb),
         };
 
@@ -110,9 +115,15 @@ impl Restorer {
             || (req.background == BackgroundPolicy::WhitenPaper
                 && !matches!(req.method, RestorationMethod::Original));
         let planes = if need_planes {
-            let (lumas, ht_core, ht_guard) = luma_and_halftone_planes(&working_rgb);
+            let (lumas, ht_core, ht_guard) = profile_scope!(
+                "planes.luma_halftone",
+                luma_and_halftone_planes(&working_rgb)
+            );
             let (w, h) = working_rgb.dimensions();
-            let bg8 = estimate_paper_bg_f32(&lumas, w as usize, h as usize, 8);
+            let bg8 = profile_scope!(
+                "planes.bg8",
+                estimate_paper_bg_f32(&lumas, w as usize, h as usize, 8)
+            );
             Some((lumas, ht_core, ht_guard, bg8))
         } else {
             None
@@ -124,13 +135,16 @@ impl Restorer {
                 let (lumas, ht_core, ht_guard, bg8) = planes
                     .as_ref()
                     .expect("precomputed luminance must exist for TextPrioritized");
-                let (mask, stats) = estimate_text_mask_with_halftone(
-                    &working_rgb,
-                    tcfg,
-                    lumas,
-                    ht_core,
-                    ht_guard,
-                    Some(bg8),
+                let (mask, stats) = profile_scope!(
+                    "mask.total",
+                    estimate_text_mask_with_halftone(
+                        &working_rgb,
+                        tcfg,
+                        lumas,
+                        ht_core,
+                        ht_guard,
+                        Some(bg8),
+                    )
                 );
                 (Some(mask), Some(stats))
             }
@@ -158,8 +172,15 @@ impl Restorer {
         // The plain background path is only consumed by the fallback/original result
         // and the feather blend; skip the clone/upscale on text_path-only routes.
         let bg_for_scale = |scale: ScaleMode| match scale {
-            ScaleMode::X1 => working_rgb.as_ref().clone(),
-            ScaleMode::X2 => upscale_original_2x(&working_rgb),
+            ScaleMode::X1 => {
+                profile_scope!("restorer.bg_for_scale.x1", working_rgb.as_ref().clone())
+            }
+            ScaleMode::X2 => {
+                profile_scope!(
+                    "restorer.bg_for_scale.x2",
+                    upscale_original_2x(&working_rgb)
+                )
+            }
         };
         let output = if fallback_triggered || matches!(req.method, RestorationMethod::Original) {
             bg_for_scale(req.scale)
@@ -169,8 +190,14 @@ impl Restorer {
                 RestorationMethod::Classical(ccfg) => {
                     let lumas = planes.as_ref().map(|(lumas, _, _, _)| lumas.as_slice());
                     match req.scale {
-                        ScaleMode::X1 => restore_classical_1x(&working_rgb, ccfg, lumas),
-                        ScaleMode::X2 => restore_classical_2x(&working_rgb, ccfg, lumas),
+                        ScaleMode::X1 => profile_scope!(
+                            "classical.total",
+                            restore_classical_1x(&working_rgb, ccfg, lumas)
+                        ),
+                        ScaleMode::X2 => profile_scope!(
+                            "classical.total",
+                            restore_classical_2x(&working_rgb, ccfg, lumas)
+                        ),
                     }
                 }
                 RestorationMethod::OnnxModel(_) => {
@@ -185,25 +212,41 @@ impl Restorer {
                 let (lumas, _, ht_guard, bg8) = planes
                     .as_ref()
                     .expect("precomputed luminance must exist for WhitenPaper");
-                let analysis =
-                    analyze_paper_and_protection(&working_rgb, lumas, ht_guard, Some(bg8));
+                let analysis = profile_scope!(
+                    "analysis.total",
+                    analyze_paper_and_protection(&working_rgb, lumas, ht_guard, Some(bg8))
+                );
                 match mask_opt.as_ref() {
                     Some(mask) => {
-                        let bg_clean =
-                            whiten_paper_background(&bg_for_scale(req.scale), &analysis, req.scale);
-                        let mut out = feather_blend(&text_path, &bg_clean, mask);
-                        snap_near_white_paper(&mut out, &analysis, req.scale);
+                        let bg_clean = profile_scope!(
+                            "whiten.total",
+                            whiten_paper_background(&bg_for_scale(req.scale), &analysis, req.scale)
+                        );
+                        let mut out = profile_scope!(
+                            "blend.total",
+                            feather_blend(&text_path, &bg_clean, mask)
+                        );
+                        profile_scope!(
+                            "snap.total",
+                            snap_near_white_paper(&mut out, &analysis, req.scale)
+                        );
                         out
                     }
                     None => {
                         let mut out = text_path;
-                        snap_near_white_paper(&mut out, &analysis, req.scale);
+                        profile_scope!(
+                            "snap.total",
+                            snap_near_white_paper(&mut out, &analysis, req.scale)
+                        );
                         out
                     }
                 }
             } else {
                 match mask_opt.as_ref() {
-                    Some(mask) => feather_blend(&text_path, &bg_for_scale(req.scale), mask),
+                    Some(mask) => profile_scope!(
+                        "blend.total",
+                        feather_blend(&text_path, &bg_for_scale(req.scale), mask)
+                    ),
                     None => text_path,
                 }
             }

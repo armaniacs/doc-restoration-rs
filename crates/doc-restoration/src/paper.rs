@@ -11,6 +11,8 @@ use crate::classical::{
     blurred_rgb_planes, box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma,
 };
 use crate::interp::BilinearMap;
+#[allow(unused_imports)]
+use crate::profile_scope;
 use crate::types::ScaleMode;
 
 /// Full-resolution (1x input grid) paper surface and figure-protection analysis.
@@ -335,30 +337,43 @@ pub(crate) fn analyze_paper_and_protection(
             bg
         }
         None => {
-            owned_bg = estimate_paper_bg_f32(lumas, w, h, 8);
+            owned_bg = profile_scope!(
+                "analysis.bg_estimate",
+                estimate_paper_bg_f32(lumas, w, h, 8)
+            );
             &owned_bg
         }
     };
 
-    let (mr, mg, mb) = blurred_rgb_planes(img, 2);
+    let (mr, mg, mb) = profile_scope!("analysis.blurred_rgb", blurred_rgb_planes(img, 2));
     let mut chroma_1x = vec![0.0f32; total];
     let mut p_color_raw = vec![0.0f32; total];
     // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands2(&mut chroma_1x, &mut p_color_raw, w, |y0, band_c, band_p| {
-        for i in 0..band_c.len() {
-            let idx = y0 * w + i;
-            let max_c = mr[idx].max(mg[idx]).max(mb[idx]);
-            let min_c = mr[idx].min(mg[idx]).min(mb[idx]);
-            let ch_val = max_c - min_c;
-            let sat = ch_val / max_c.max(0.01);
-            band_c[i] = ch_val;
-            band_p[i] = smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
-        }
+    profile_scope!("analysis.chroma_pointwise", {
+        crate::parallel::map_row_bands2(
+            &mut chroma_1x,
+            &mut p_color_raw,
+            w,
+            |y0, band_c, band_p| {
+                for i in 0..band_c.len() {
+                    let idx = y0 * w + i;
+                    let max_c = mr[idx].max(mg[idx]).max(mb[idx]);
+                    let min_c = mr[idx].min(mg[idx]).min(mb[idx]);
+                    let ch_val = max_c - min_c;
+                    let sat = ch_val / max_c.max(0.01);
+                    band_c[i] = ch_val;
+                    band_p[i] = smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
+                }
+            },
+        );
     });
-    let p_color_dil = dilate_max_f32(&p_color_raw, w, h, 1);
-    let p_color_blur = box_blur_f32(&p_color_dil, w, h, 1);
+    let p_color_dil = profile_scope!(
+        "analysis.p_color_dilate",
+        dilate_max_f32(&p_color_raw, w, h, 1)
+    );
+    let p_color_blur = profile_scope!("analysis.p_color_blur", box_blur_f32(&p_color_dil, w, h, 1));
 
-    let ht_core: Vec<f32> = {
+    let ht_core: Vec<f32> = profile_scope!("analysis.ht_core_f32", {
         let mut core_f32 = vec![0.0f32; total];
         // Point-wise per pixel: banding cannot change any result.
         crate::parallel::map_row_bands(&mut core_f32, w, |y0, band| {
@@ -367,13 +382,15 @@ pub(crate) fn analyze_paper_and_protection(
             }
         });
         core_f32
-    };
-    let ht_halo = if ht_core.iter().any(|&v| v > 0.0) {
-        let exp = dilate_max_f32(&ht_core, w, h, 1);
-        box_blur_f32(&exp, w, h, 2)
-    } else {
-        vec![0.0; total]
-    };
+    });
+    let ht_halo = profile_scope!("analysis.ht_halo", {
+        if ht_core.iter().any(|&v| v > 0.0) {
+            let exp = dilate_max_f32(&ht_core, w, h, 1);
+            box_blur_f32(&exp, w, h, 2)
+        } else {
+            vec![0.0; total]
+        }
+    });
 
     let long_side = w.max(h);
     let down = (long_side as f32 / 128.0).max(1.0);
@@ -401,43 +418,45 @@ pub(crate) fn analyze_paper_and_protection(
         };
         ctotal
     ];
-    crate::parallel::map_row_bands_min(&mut cells, cw, total, |cy0, band| {
-        let cell_rows = band.len() / cw;
-        for cy in cy0..cy0 + cell_rows {
-            let y0 = cy * h / ch;
-            let y1 = ((cy + 1) * h / ch).max(y0 + 1).min(h);
-            for cx in 0..cw {
-                let x0 = cx * w / cw;
-                let x1 = ((cx + 1) * w / cw).max(x0 + 1).min(w);
-                let mut sum_l = 0.0f32;
-                let mut sum_c = 0.0f32;
-                let mut ink_cnt = 0usize;
-                let mut ht_any = false;
-                let mut n = 0usize;
-                for y in y0..y1 {
-                    let row = y * w;
-                    for x in x0..x1 {
-                        let i = row + x;
-                        sum_l += lumas[i];
-                        sum_c += chroma_1x[i];
-                        if local_bg_1x[i] - lumas[i] >= 0.24 {
-                            ink_cnt += 1;
+    profile_scope!("analysis.coarse.cells", {
+        crate::parallel::map_row_bands_min(&mut cells, cw, total, |cy0, band| {
+            let cell_rows = band.len() / cw;
+            for cy in cy0..cy0 + cell_rows {
+                let y0 = cy * h / ch;
+                let y1 = ((cy + 1) * h / ch).max(y0 + 1).min(h);
+                for cx in 0..cw {
+                    let x0 = cx * w / cw;
+                    let x1 = ((cx + 1) * w / cw).max(x0 + 1).min(w);
+                    let mut sum_l = 0.0f32;
+                    let mut sum_c = 0.0f32;
+                    let mut ink_cnt = 0usize;
+                    let mut ht_any = false;
+                    let mut n = 0usize;
+                    for y in y0..y1 {
+                        let row = y * w;
+                        for x in x0..x1 {
+                            let i = row + x;
+                            sum_l += lumas[i];
+                            sum_c += chroma_1x[i];
+                            if local_bg_1x[i] - lumas[i] >= 0.24 {
+                                ink_cnt += 1;
+                            }
+                            if halftone_guard[i] {
+                                ht_any = true;
+                            }
+                            n += 1;
                         }
-                        if halftone_guard[i] {
-                            ht_any = true;
-                        }
-                        n += 1;
                     }
+                    let inv = 1.0 / n as f32;
+                    band[(cy - cy0) * cw + cx] = CoarseCell {
+                        luma: sum_l * inv,
+                        chroma: sum_c * inv,
+                        ink_frac: ink_cnt as f32 * inv,
+                        halftone: ht_any,
+                    };
                 }
-                let inv = 1.0 / n as f32;
-                band[(cy - cy0) * cw + cx] = CoarseCell {
-                    luma: sum_l * inv,
-                    chroma: sum_c * inv,
-                    ink_frac: ink_cnt as f32 * inv,
-                    halftone: ht_any,
-                };
             }
-        }
+        });
     });
     let mut luma_c = Vec::with_capacity(ctotal);
     let mut chroma_c = Vec::with_capacity(ctotal);
@@ -450,52 +469,71 @@ pub(crate) fn analyze_paper_and_protection(
         halftone_c.push(cell.halftone);
     }
 
-    let luma_smooth_c = box_blur_f32(&luma_c, cw, ch, 1);
-    let plane_c = estimate_plane_coarse(&luma_smooth_c, &chroma_c, &halftone_c, cw, ch);
-    let det_c: Vec<f32> = luma_smooth_c
-        .iter()
-        .zip(plane_c.iter())
-        .map(|(&l, &p)| l - p)
-        .collect();
-    let r_loc = (cw.max(ch) / 16).clamp(2, 8);
-    let dilated_det = dilate_max_f32(&det_c, cw, ch, r_loc);
-    let eroded_det = erode_min_f32(&dilated_det, cw, ch, r_loc);
-    let closed_det = box_blur_f32(&eroded_det, cw, ch, 2);
-    let paper_surface_c: Vec<f32> = plane_c
-        .iter()
-        .zip(closed_det.iter())
-        .map(|(&p, &d)| (p + d).clamp(0.25, 1.0))
-        .collect();
+    let luma_smooth_c = profile_scope!("analysis.coarse.blur", box_blur_f32(&luma_c, cw, ch, 1));
+    let plane_c = profile_scope!(
+        "analysis.coarse.plane_fit",
+        estimate_plane_coarse(&luma_smooth_c, &chroma_c, &halftone_c, cw, ch)
+    );
+    let paper_surface_c: Vec<f32> = profile_scope!("analysis.coarse.det_morph", {
+        let det_c: Vec<f32> = luma_smooth_c
+            .iter()
+            .zip(plane_c.iter())
+            .map(|(&l, &p)| l - p)
+            .collect();
+        let r_loc = (cw.max(ch) / 16).clamp(2, 8);
+        let dilated_det = dilate_max_f32(&det_c, cw, ch, r_loc);
+        let eroded_det = erode_min_f32(&dilated_det, cw, ch, r_loc);
+        let closed_det = box_blur_f32(&eroded_det, cw, ch, 2);
+        plane_c
+            .iter()
+            .zip(closed_det.iter())
+            .map(|(&p, &d)| (p + d).clamp(0.25, 1.0))
+            .collect()
+    });
 
-    let shaded_c = detect_shaded_boxes_coarse(
-        &luma_c,
-        &plane_c,
-        &chroma_c,
-        &ink_frac_c,
-        &halftone_c,
-        cw,
-        ch,
+    let shaded_c = profile_scope!(
+        "analysis.coarse.shaded",
+        detect_shaded_boxes_coarse(
+            &luma_c,
+            &plane_c,
+            &chroma_c,
+            &ink_frac_c,
+            &halftone_c,
+            cw,
+            ch,
+        )
     );
 
     let mut paper_surface = vec![0.0f32; total];
     let mut protect = vec![0.0f32; total];
-    let fullres_map = BilinearMap::new(cw, ch, w, h);
+    let fullres_map = profile_scope!("analysis.fullres.map_new", BilinearMap::new(cw, ch, w, h));
     // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands2(&mut paper_surface, &mut protect, w, |y0, band_s, band_p| {
-        for (i, s_slot) in band_s.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            let x = i % w;
-            let y = y0 + i / w;
-            let (surface, p_box) = fullres_map.sample2(&paper_surface_c, &shaded_c, cw, x, y);
-            *s_slot = surface;
-            let p_col = p_color_dil[idx].max(p_color_blur[idx]);
-            let p_ht = ht_core[idx].max(ht_halo[idx]);
-            let combined = p_col.max(p_ht).max(p_box).clamp(0.0, 1.0);
-            band_p[i] = if combined >= 0.99 { 1.0 } else { combined };
-        }
+    profile_scope!("analysis.fullres.pass", {
+        crate::parallel::map_row_bands2(
+            &mut paper_surface,
+            &mut protect,
+            w,
+            |y0, band_s, band_p| {
+                for (i, s_slot) in band_s.iter_mut().enumerate() {
+                    let idx = y0 * w + i;
+                    let x = i % w;
+                    let y = y0 + i / w;
+                    let (surface, p_box) =
+                        fullres_map.sample2(&paper_surface_c, &shaded_c, cw, x, y);
+                    *s_slot = surface;
+                    let p_col = p_color_dil[idx].max(p_color_blur[idx]);
+                    let p_ht = ht_core[idx].max(ht_halo[idx]);
+                    let combined = p_col.max(p_ht).max(p_box).clamp(0.0, 1.0);
+                    band_p[i] = if combined >= 0.99 { 1.0 } else { combined };
+                }
+            },
+        );
     });
 
-    let noise_sigma = estimate_noise_sigma(lumas, &paper_surface, &protect);
+    let noise_sigma = profile_scope!(
+        "analysis.noise",
+        estimate_noise_sigma(lumas, &paper_surface, &protect)
+    );
     PaperAnalysis {
         paper_surface,
         protect,
@@ -518,50 +556,66 @@ pub(crate) fn whiten_paper_background(
     let white_point = (1.0 - (3.0 * analysis.noise_sigma).max(0.08)).clamp(0.82, 0.93);
     let low_edge = white_point - 0.12;
     let mut out = RgbImage::new(ow_u32, oh_u32);
-    let map = BilinearMap::new(analysis.width, analysis.height, ow, oh);
+    // 1x (analysis plane size == output size): the bilinear map would be the
+    // identity, so read the analysis planes directly. For 1x, tx = ty = 0 in
+    // `BilinearMap::sample`, so this is bit-identical to sampling.
+    let identity = analysis.width == ow && analysis.height == oh;
+    let map = (!identity).then(|| {
+        profile_scope!(
+            "whiten.map_new",
+            BilinearMap::new(analysis.width, analysis.height, ow, oh)
+        )
+    });
     let src = bg.as_raw();
     debug_assert_eq!(src.len(), ow * oh * 3);
 
     // Point-wise per pixel: banding cannot change any result.
     let out_raw: &mut [u8] = &mut out;
-    crate::parallel::map_row_bands(out_raw, ow * 3, |y0, band| {
-        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
-            let idx = y0 * ow + i;
-            let ox = i % ow;
-            let oy = y0 + i / ow;
-            let p0 = src[idx * 3];
-            let p1 = src[idx * 3 + 1];
-            let p2 = src[idx * 3 + 2];
-            let (prot, p) = map.sample2(
-                &analysis.protect,
-                &analysis.paper_surface,
-                analysis.width,
-                ox,
-                oy,
-            );
-            let allow = 1.0 - prot;
-            if allow <= 0.001 {
-                slot[0] = p0;
-                slot[1] = p1;
-                slot[2] = p2;
-                continue;
-            }
-            let p = p.max(0.25);
-            let l = rgb_luma([p0, p1, p2]);
-            let rel = (l / p).clamp(0.0, 1.2);
-            let w_white = smoothstep(rel, low_edge, white_point);
-            let eff_white = allow * w_white;
-            let eff_norm = allow * (1.0 - w_white);
+    profile_scope!("whiten.pass", {
+        crate::parallel::map_row_bands(out_raw, ow * 3, |y0, band| {
+            for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+                let idx = y0 * ow + i;
+                let p0 = src[idx * 3];
+                let p1 = src[idx * 3 + 1];
+                let p2 = src[idx * 3 + 2];
+                let (prot, p) = match map.as_ref() {
+                    Some(map) => {
+                        let ox = i % ow;
+                        let oy = y0 + i / ow;
+                        map.sample2(
+                            &analysis.protect,
+                            &analysis.paper_surface,
+                            analysis.width,
+                            ox,
+                            oy,
+                        )
+                    }
+                    None => (analysis.protect[idx], analysis.paper_surface[idx]),
+                };
+                let allow = 1.0 - prot;
+                if allow <= 0.001 {
+                    slot[0] = p0;
+                    slot[1] = p1;
+                    slot[2] = p2;
+                    continue;
+                }
+                let p = p.max(0.25);
+                let l = rgb_luma([p0, p1, p2]);
+                let rel = (l / p).clamp(0.0, 1.2);
+                let w_white = smoothstep(rel, low_edge, white_point);
+                let eff_white = allow * w_white;
+                let eff_norm = allow * (1.0 - w_white);
 
-            let inv_p = 1.0 / p;
-            let orig = [f32::from(p0), f32::from(p1), f32::from(p2)];
-            for (s, &o) in slot.iter_mut().zip(orig.iter()) {
-                let norm = (o * inv_p).clamp(0.0, 255.0);
-                let lifted = o * (1.0 - eff_norm) + norm * eff_norm;
-                let final_v = lifted * (1.0 - eff_white) + 255.0 * eff_white;
-                *s = final_v.round().clamp(0.0, 255.0) as u8;
+                let inv_p = 1.0 / p;
+                let orig = [f32::from(p0), f32::from(p1), f32::from(p2)];
+                for (s, &o) in slot.iter_mut().zip(orig.iter()) {
+                    let norm = (o * inv_p).clamp(0.0, 255.0);
+                    let lifted = o * (1.0 - eff_norm) + norm * eff_norm;
+                    let final_v = lifted * (1.0 - eff_white) + 255.0 * eff_white;
+                    *s = final_v.round().clamp(0.0, 255.0) as u8;
+                }
             }
-        }
+        });
     });
     out
 }
@@ -576,39 +630,54 @@ pub(crate) fn snap_near_white_paper(
     let (ow_u32, oh_u32) = img.dimensions();
     let (ow, oh) = (ow_u32 as usize, oh_u32 as usize);
     let _ = scale;
-    let map = BilinearMap::new(analysis.width, analysis.height, ow, oh);
+    // See `whiten_paper_background`: for 1x the map is the identity.
+    let identity = analysis.width == ow && analysis.height == oh;
+    let map = (!identity).then(|| {
+        profile_scope!(
+            "snap.map_new",
+            BilinearMap::new(analysis.width, analysis.height, ow, oh)
+        )
+    });
     // Point-wise per pixel: banding cannot change any result.
     let img_raw: &mut [u8] = img;
-    crate::parallel::map_row_bands(img_raw, ow * 3, |y0, band| {
-        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
-            let ox = i % ow;
-            let oy = y0 + i / ow;
-            let prot = map.sample(&analysis.protect, analysis.width, ox, oy);
-            let allow = 1.0 - prot;
-            if allow <= 0.001 {
-                continue;
+    profile_scope!("snap.pass", {
+        crate::parallel::map_row_bands(img_raw, ow * 3, |y0, band| {
+            for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+                let idx = y0 * ow + i;
+                let prot = match map.as_ref() {
+                    Some(map) => {
+                        let ox = i % ow;
+                        let oy = y0 + i / ow;
+                        map.sample(&analysis.protect, analysis.width, ox, oy)
+                    }
+                    None => analysis.protect[idx],
+                };
+                let allow = 1.0 - prot;
+                if allow <= 0.001 {
+                    continue;
+                }
+                let (p0, p1, p2) = (slot[0], slot[1], slot[2]);
+                let max_c = p0.max(p1).max(p2);
+                let min_c = p0.min(p1).min(p2);
+                if f32::from(max_c - min_c) / 255.0 > 0.06 {
+                    continue;
+                }
+                let l = rgb_luma([p0, p1, p2]);
+                if l < 0.86 {
+                    continue;
+                }
+                let t = smoothstep(l, 0.86, 0.93) * allow;
+                slot[0] = (f32::from(p0) * (1.0 - t) + 255.0 * t)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                slot[1] = (f32::from(p1) * (1.0 - t) + 255.0 * t)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                slot[2] = (f32::from(p2) * (1.0 - t) + 255.0 * t)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
             }
-            let (p0, p1, p2) = (slot[0], slot[1], slot[2]);
-            let max_c = p0.max(p1).max(p2);
-            let min_c = p0.min(p1).min(p2);
-            if f32::from(max_c - min_c) / 255.0 > 0.06 {
-                continue;
-            }
-            let l = rgb_luma([p0, p1, p2]);
-            if l < 0.86 {
-                continue;
-            }
-            let t = smoothstep(l, 0.86, 0.93) * allow;
-            slot[0] = (f32::from(p0) * (1.0 - t) + 255.0 * t)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            slot[1] = (f32::from(p1) * (1.0 - t) + 255.0 * t)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            slot[2] = (f32::from(p2) * (1.0 - t) + 255.0 * t)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-        }
+        });
     });
 }
 

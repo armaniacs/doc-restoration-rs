@@ -24,6 +24,7 @@ exclude = [
 default = ["tract"]
 tract = ["dep:tract-onnx"]
 download = []
+profile = []
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

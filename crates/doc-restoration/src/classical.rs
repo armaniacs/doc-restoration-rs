@@ -1,6 +1,8 @@
 use image::{Rgb, RgbImage};
 
 use crate::interp::upsample_bilinear_f32;
+#[allow(unused_imports)]
+use crate::profile_scope;
 use crate::types::ClassicalConfig;
 
 /// Catmull-Rom cubic basis (a = -0.5), the standard image-spline kernel.
@@ -444,33 +446,43 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
 
     let total = w * h;
     let raw = img.as_raw();
-    let mut lumas = vec![0.0f32; total];
-    // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let p = (y0 * w + i) * 3;
-            *slot = rgb_luma([raw[p], raw[p + 1], raw[p + 2]]);
-        }
-    });
-    let paper_bg = estimate_paper_bg_f32(&lumas, w, h, 12);
-    let mut cand = vec![0u8; total];
-    // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands(&mut cand, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            let p = [raw[idx * 3], raw[idx * 3 + 1], raw[idx * 3 + 2]];
-            if (paper_bg[idx] - lumas[idx]) >= 0.045 && rgb_saturation(p) <= 0.18 {
-                *slot = 1;
+    let lumas = profile_scope!("despeckle.luma", {
+        let mut lumas = vec![0.0f32; total];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut lumas, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let p = (y0 * w + i) * 3;
+                *slot = rgb_luma([raw[p], raw[p + 1], raw[p + 2]]);
             }
-        }
+        });
+        lumas
+    });
+    let paper_bg = profile_scope!("despeckle.bg12", estimate_paper_bg_f32(&lumas, w, h, 12));
+    let cand = profile_scope!("despeckle.cand", {
+        let mut cand = vec![0u8; total];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut cand, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let idx = y0 * w + i;
+                let p = [raw[idx * 3], raw[idx * 3 + 1], raw[idx * 3 + 2]];
+                if (paper_bg[idx] - lumas[idx]) >= 0.045 && rgb_saturation(p) <= 0.18 {
+                    *slot = 1;
+                }
+            }
+        });
+        cand
     });
 
-    let (major_mask, small) = label_components(&cand, w, h, max_area);
+    let (major_mask, small) =
+        profile_scope!("despeckle.label", label_components(&cand, w, h, max_area));
     if small.is_empty() {
         return img.clone();
     }
 
-    let near_major = dilate_max_f32(&major_mask, w, h, 10);
+    let near_major = profile_scope!(
+        "despeckle.dilate_r10",
+        dilate_max_f32(&major_mask, w, h, 10)
+    );
     let max_dim = (max_area as f32).sqrt().ceil() as usize + 3;
 
     // One fill color per component. Components are disjoint pixel sets and each
@@ -548,21 +560,26 @@ pub(crate) fn despeckle_isolated_paper_specks(img: &RgbImage, max_area: usize) -
             ((sum_b + n / 2) / n) as u8,
         ]))
     };
-    let fills = crate::parallel::map_items(&small, MIN_PAR_COMPONENTS, compute_fill);
+    let fills = profile_scope!(
+        "despeckle.fill_eval",
+        crate::parallel::map_items(&small, MIN_PAR_COMPONENTS, compute_fill)
+    );
 
     // Scattered writes over a tiny fraction of pixels: applying the fills
     // sequentially keeps the parallel section free of shared mutable state.
     let mut out = img.clone();
     let out_raw: &mut [u8] = &mut out;
-    for (comp, fill) in small.iter().zip(fills) {
-        if let Some(fill) = fill {
-            for &idx in &comp.pixels {
-                out_raw[idx * 3] = fill[0];
-                out_raw[idx * 3 + 1] = fill[1];
-                out_raw[idx * 3 + 2] = fill[2];
+    profile_scope!("despeckle.fill_apply", {
+        for (comp, fill) in small.iter().zip(fills) {
+            if let Some(fill) = fill {
+                for &idx in &comp.pixels {
+                    out_raw[idx * 3] = fill[0];
+                    out_raw[idx * 3 + 1] = fill[1];
+                    out_raw[idx * 3 + 2] = fill[2];
+                }
             }
         }
-    }
+    });
     out
 }
 
@@ -578,23 +595,37 @@ pub(crate) fn filter_isolated_binary_specks(
         return binary.to_vec();
     }
     let mask: Vec<u8> = binary.iter().map(|&v| u8::from(v > 0.0)).collect();
-    let (major_mask, small) = label_components(&mask, width, height, max_area);
+    let (major_mask, small) = profile_scope!(
+        "specks.label",
+        label_components(&mask, width, height, max_area)
+    );
     if small.is_empty() {
         return binary.to_vec();
     }
-    let near_major = dilate_max_f32(&major_mask, width, height, protect_radius);
+    let near_major = profile_scope!(
+        "specks.dilate_r10",
+        dilate_max_f32(&major_mask, width, height, protect_radius)
+    );
     let mut out = binary.to_vec();
-    for comp in &small {
-        if comp.pixels.iter().all(|&idx| near_major[idx] == 0.0) {
-            for &idx in &comp.pixels {
-                out[idx] = 0.0;
+    profile_scope!("specks.apply", {
+        for comp in &small {
+            if comp.pixels.iter().all(|&idx| near_major[idx] == 0.0) {
+                for &idx in &comp.pixels {
+                    out[idx] = 0.0;
+                }
             }
         }
-    }
+    });
     out
 }
 
 /// Box-blurs the R, G, and B channels of `img` into normalized `0.0..=1.0` planes.
+///
+/// Note: a fused variant that computed horizontal prefix sums directly from
+/// the strided RGB bytes (skipping the unpack planes) was measured slower
+/// (7.96ms vs 5.93ms for 1240x1754, in-process interleaved A/B) because the
+/// strided byte reads cost more than the contiguous-plane read-back. Keep the
+/// unpack-then-blur shape.
 pub(crate) fn blurred_rgb_planes(img: &RgbImage, radius: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let raw = img.as_raw();
@@ -638,22 +669,24 @@ pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usi
     let mut horiz = vec![0.0f32; width * height];
     // Rows are independent (each recomputes its own prefix), so the horizontal
     // pass parallelizes with bit-identical results.
-    crate::parallel::map_row_bands(&mut horiz, width, |y0, band| {
-        let mut prefix = vec![0.0f32; width + 1];
-        let rows = band.len() / width;
-        for y in y0..y0 + rows {
-            let row = &src[y * width..(y + 1) * width];
-            prefix[0] = 0.0;
-            for (x, &v) in row.iter().enumerate() {
-                prefix[x + 1] = prefix[x] + v;
+    profile_scope!("box_blur.horiz", {
+        crate::parallel::map_row_bands(&mut horiz, width, |y0, band| {
+            let mut prefix = vec![0.0f32; width + 1];
+            let rows = band.len() / width;
+            for y in y0..y0 + rows {
+                let row = &src[y * width..(y + 1) * width];
+                prefix[0] = 0.0;
+                for (x, &v) in row.iter().enumerate() {
+                    prefix[x + 1] = prefix[x] + v;
+                }
+                let out_row = &mut band[(y - y0) * width..(y - y0 + 1) * width];
+                for (x, slot) in out_row.iter_mut().enumerate() {
+                    let lo = x.saturating_sub(radius);
+                    let hi = (x + radius + 1).min(width);
+                    *slot = (prefix[hi] - prefix[lo]) * inv_width[x];
+                }
             }
-            let out_row = &mut band[(y - y0) * width..(y - y0 + 1) * width];
-            for (x, slot) in out_row.iter_mut().enumerate() {
-                let lo = x.saturating_sub(radius);
-                let hi = (x + radius + 1).min(width);
-                *slot = (prefix[hi] - prefix[lo]) * inv_width[x];
-            }
-        }
+        });
     });
     // Vertical pass: band-local sliding per-column sums over a FIXED 256-row
     // grid. Each band re-seeds `col_sum` by adding its first window's rows in
@@ -666,47 +699,49 @@ pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usi
     // only, within the brute-force test tolerance.)
     const VBLUR_BAND_ROWS: usize = 256;
     let mut out = vec![0.0f32; width * height];
-    crate::parallel::for_row_bands_fixed(&mut out, width, VBLUR_BAND_ROWS, |y0, band| {
-        let y1 = y0 + band.len() / width;
-        let mut col_sum = vec![0.0f32; width];
-        // Seed: the first window's rows [y0 - r, y0 + r] (clamped), added in
-        // ascending order.
-        let mut lo = y0.saturating_sub(radius);
-        let seed_end = (y0 + radius + 1).min(height);
-        for row_idx in lo..seed_end {
-            let row = &horiz[row_idx * width..(row_idx + 1) * width];
-            for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
-                *sum += v;
-            }
-        }
-        let mut window = seed_end - lo;
-        let mut next_add = seed_end;
-        for y in y0..y1 {
-            let new_lo = y.saturating_sub(radius);
-            let hi = (y + radius + 1).min(height);
-            while lo < new_lo {
-                let row = &horiz[lo * width..(lo + 1) * width];
-                for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
-                    *sum -= v;
-                }
-                lo += 1;
-                window -= 1;
-            }
-            while next_add < hi {
-                let row = &horiz[next_add * width..(next_add + 1) * width];
+    profile_scope!("box_blur.vert", {
+        crate::parallel::for_row_bands_fixed(&mut out, width, VBLUR_BAND_ROWS, |y0, band| {
+            let y1 = y0 + band.len() / width;
+            let mut col_sum = vec![0.0f32; width];
+            // Seed: the first window's rows [y0 - r, y0 + r] (clamped), added in
+            // ascending order.
+            let mut lo = y0.saturating_sub(radius);
+            let seed_end = (y0 + radius + 1).min(height);
+            for row_idx in lo..seed_end {
+                let row = &horiz[row_idx * width..(row_idx + 1) * width];
                 for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
                     *sum += v;
                 }
-                next_add += 1;
-                window += 1;
             }
-            debug_assert!(window >= 1, "vertical window must never be empty");
-            let cnt = window as f32;
-            let out_row = &mut band[(y - y0) * width..(y + 1 - y0) * width];
-            for (slot, &s) in out_row.iter_mut().zip(col_sum.iter()) {
-                *slot = s / cnt;
+            let mut window = seed_end - lo;
+            let mut next_add = seed_end;
+            for y in y0..y1 {
+                let new_lo = y.saturating_sub(radius);
+                let hi = (y + radius + 1).min(height);
+                while lo < new_lo {
+                    let row = &horiz[lo * width..(lo + 1) * width];
+                    for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
+                        *sum -= v;
+                    }
+                    lo += 1;
+                    window -= 1;
+                }
+                while next_add < hi {
+                    let row = &horiz[next_add * width..(next_add + 1) * width];
+                    for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
+                        *sum += v;
+                    }
+                    next_add += 1;
+                    window += 1;
+                }
+                debug_assert!(window >= 1, "vertical window must never be empty");
+                let cnt = window as f32;
+                let out_row = &mut band[(y - y0) * width..(y + 1 - y0) * width];
+                for (slot, &s) in out_row.iter_mut().zip(col_sum.iter()) {
+                    *slot = s / cnt;
+                }
             }
-        }
+        });
     });
     out
 }
@@ -782,7 +817,10 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
         "plane length must match width * height"
     );
     if radius <= 3 {
-        return dilate_max_f32_small(src, width, height, radius);
+        return profile_scope!(
+            "dilate.small",
+            dilate_max_f32_small(src, width, height, radius)
+        );
     }
     let block = radius * 2 + 1;
     // Band height for every plane pass: tall enough to amortize per-band
@@ -794,75 +832,77 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
     // division per pixel would dominate at these sizes). 256-row bands keep
     // the dispatch count low; rows own all their state either way.
     let mut horiz = vec![0.0f32; width * height];
-    crate::parallel::map_row_bands_sized(&mut horiz, width, VERTICAL_BAND_ROWS, |y0, band| {
-        let rows = band.len() / width;
-        let mut suffix = vec![0.0f32; width];
-        let mut prefix = vec![0.0f32; width];
-        // Rightmost block length (the last block may be partial).
-        let first_countdown = if width % block == 0 {
-            block
-        } else {
-            width % block
-        };
-        for y in y0..y0 + rows {
-            let row = &src[y * width..(y + 1) * width];
-            let out_row = &mut band[(y - y0) * width..(y + 1 - y0) * width];
-            // suffix[x] = max of row[x..=block_end(x)-1], the last block
-            // clamped to width - 1.
-            let mut running = 0.0f32;
-            let mut countdown = first_countdown;
-            for x in (0..width).rev() {
-                if countdown == 0 {
-                    running = row[x];
-                    countdown = block;
-                } else if (countdown == first_countdown && x == width - 1) || row[x] > running {
-                    running = row[x];
-                }
-                countdown -= 1;
-                suffix[x] = running;
-            }
-            // prefix[x] = max of row[block_start(x)..=x].
-            countdown = block;
-            for x in 0..width {
-                if countdown == block || row[x] > running {
-                    running = row[x];
-                }
-                countdown -= 1;
-                if countdown == 0 {
-                    countdown = block;
-                }
-                prefix[x] = running;
-            }
-            // Combine: with block == window size, max(suffix[lo], prefix[hi])
-            // covers the clamped window exactly (see the vertical pass).
-            let last_block_start = (width - 1) / block * block;
-            for x in 0..width {
-                if x >= radius && x + radius < width {
-                    let s = suffix[x - radius];
-                    let p = prefix[x + radius];
-                    out_row[x] = if s >= p { s } else { p };
-                } else if x + radius < width {
-                    // Left edge (x < r): lo clamps to 0 and x + r < 2r + 1 ==
-                    // block, so prefix[x + r] is exactly the clamped window.
-                    out_row[x] = prefix[x + radius];
-                } else if x >= radius {
-                    // Right edge: suffix[x - r] already covers the whole
-                    // clamped window when x - r is in the last block;
-                    // otherwise prefix[width - 1] supplies the lower part.
-                    let s = suffix[x - radius];
-                    if x - radius >= last_block_start {
-                        out_row[x] = s;
-                    } else {
-                        let p = prefix[width - 1];
-                        out_row[x] = if s >= p { s } else { p };
+    profile_scope!("dilate.horiz", {
+        crate::parallel::map_row_bands_sized(&mut horiz, width, VERTICAL_BAND_ROWS, |y0, band| {
+            let rows = band.len() / width;
+            let mut suffix = vec![0.0f32; width];
+            let mut prefix = vec![0.0f32; width];
+            // Rightmost block length (the last block may be partial).
+            let first_countdown = if width % block == 0 {
+                block
+            } else {
+                width % block
+            };
+            for y in y0..y0 + rows {
+                let row = &src[y * width..(y + 1) * width];
+                let out_row = &mut band[(y - y0) * width..(y + 1 - y0) * width];
+                // suffix[x] = max of row[x..=block_end(x)-1], the last block
+                // clamped to width - 1.
+                let mut running = 0.0f32;
+                let mut countdown = first_countdown;
+                for x in (0..width).rev() {
+                    if countdown == 0 {
+                        running = row[x];
+                        countdown = block;
+                    } else if (countdown == first_countdown && x == width - 1) || row[x] > running {
+                        running = row[x];
                     }
-                } else {
-                    // Narrow row (width <= 2r): the window is the whole row
-                    // and one block spans it, so suffix[0] is exact.
-                    out_row[x] = suffix[0];
+                    countdown -= 1;
+                    suffix[x] = running;
+                }
+                // prefix[x] = max of row[block_start(x)..=x].
+                countdown = block;
+                for x in 0..width {
+                    if countdown == block || row[x] > running {
+                        running = row[x];
+                    }
+                    countdown -= 1;
+                    if countdown == 0 {
+                        countdown = block;
+                    }
+                    prefix[x] = running;
+                }
+                // Combine: with block == window size, max(suffix[lo], prefix[hi])
+                // covers the clamped window exactly (see the vertical pass).
+                let last_block_start = (width - 1) / block * block;
+                for x in 0..width {
+                    if x >= radius && x + radius < width {
+                        let s = suffix[x - radius];
+                        let p = prefix[x + radius];
+                        out_row[x] = if s >= p { s } else { p };
+                    } else if x + radius < width {
+                        // Left edge (x < r): lo clamps to 0 and x + r < 2r + 1 ==
+                        // block, so prefix[x + r] is exactly the clamped window.
+                        out_row[x] = prefix[x + radius];
+                    } else if x >= radius {
+                        // Right edge: suffix[x - r] already covers the whole
+                        // clamped window when x - r is in the last block;
+                        // otherwise prefix[width - 1] supplies the lower part.
+                        let s = suffix[x - radius];
+                        if x - radius >= last_block_start {
+                            out_row[x] = s;
+                        } else {
+                            let p = prefix[width - 1];
+                            out_row[x] = if s >= p { s } else { p };
+                        }
+                    } else {
+                        // Narrow row (width <= 2r): the window is the whole row
+                        // and one block spans it, so suffix[0] is exact.
+                        out_row[x] = suffix[0];
+                    }
                 }
             }
-        }
+        });
     });
 
     // Vertical pass, fused per band: each band owns out rows [y0, y1) and
@@ -884,83 +924,86 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
     // spans the plane) are emitted from the finished prefix buffer.
     let mut out = vec![0.0f32; width * height];
     let last_block_start = (height - 1) / block * block;
-    crate::parallel::map_row_bands_sized(&mut out, width, VERTICAL_BAND_ROWS, |y0, band| {
-        let rows = band.len() / width;
-        let y1 = y0 + rows;
-        let sweep_hi = (y1 + radius).min(height);
-        let sweep_lo = (y0.saturating_sub(radius) / block) * block;
-        let ext = sweep_hi - sweep_lo;
-        let mut pre = vec![0.0f32; ext * width];
-        let mut run_down = vec![0.0f32; width];
-        for y in sweep_lo..sweep_hi {
-            let row = &horiz[y * width..(y + 1) * width];
-            if y % block == 0 {
-                run_down.copy_from_slice(row);
-            } else {
-                for (slot, &v) in run_down.iter_mut().zip(row.iter()) {
-                    if v > *slot {
-                        *slot = v;
-                    }
-                }
-            }
-            let dst = (y - sweep_lo) * width;
-            pre[dst..dst + width].copy_from_slice(&run_down);
-        }
-        let pre_row = |py: usize| -> &[f32] {
-            let base = (py - sweep_lo) * width;
-            &pre[base..base + width]
-        };
-        let mut run_up = vec![0.0f32; width];
-        for y in (sweep_lo..sweep_hi).rev() {
-            let row = &horiz[y * width..(y + 1) * width];
-            if (y + 1) % block == 0 || y == sweep_hi - 1 {
-                run_up.copy_from_slice(row);
-            } else {
-                for (slot, &v) in run_up.iter_mut().zip(row.iter()) {
-                    if v > *slot {
-                        *slot = v;
-                    }
-                }
-            }
-            // Emit out[y + r] from suffix[y] (run_up) and prefix[y + r].
-            let ty = y + radius;
-            if ty < y0 || ty >= y1 || ty < radius {
-                // Rows below [y0, y1) belong to other bands; ty < r rows are
-                // top-edge rows handled after the sweeps.
-                continue;
-            }
-            let out_row = &mut band[(ty - y0) * width..(ty + 1 - y0) * width];
-            if ty + radius < height {
-                let p_row = pre_row(ty + radius);
-                for ((slot, &s), &p) in out_row.iter_mut().zip(run_up.iter()).zip(p_row.iter()) {
-                    *slot = if s >= p { s } else { p };
-                }
-            } else {
-                // Bottom edge (ty + r >= height): the window clamps to
-                // [ty - r, height - 1].
-                if ty - radius >= last_block_start {
-                    out_row.copy_from_slice(&run_up);
+    profile_scope!("dilate.vert", {
+        crate::parallel::map_row_bands_sized(&mut out, width, VERTICAL_BAND_ROWS, |y0, band| {
+            let rows = band.len() / width;
+            let y1 = y0 + rows;
+            let sweep_hi = (y1 + radius).min(height);
+            let sweep_lo = (y0.saturating_sub(radius) / block) * block;
+            let ext = sweep_hi - sweep_lo;
+            let mut pre = vec![0.0f32; ext * width];
+            let mut run_down = vec![0.0f32; width];
+            for y in sweep_lo..sweep_hi {
+                let row = &horiz[y * width..(y + 1) * width];
+                if y % block == 0 {
+                    run_down.copy_from_slice(row);
                 } else {
-                    let last_row = pre_row(height - 1);
-                    for ((slot, &s), &p) in
-                        out_row.iter_mut().zip(run_up.iter()).zip(last_row.iter())
+                    for (slot, &v) in run_down.iter_mut().zip(row.iter()) {
+                        if v > *slot {
+                            *slot = v;
+                        }
+                    }
+                }
+                let dst = (y - sweep_lo) * width;
+                pre[dst..dst + width].copy_from_slice(&run_down);
+            }
+            let pre_row = |py: usize| -> &[f32] {
+                let base = (py - sweep_lo) * width;
+                &pre[base..base + width]
+            };
+            let mut run_up = vec![0.0f32; width];
+            for y in (sweep_lo..sweep_hi).rev() {
+                let row = &horiz[y * width..(y + 1) * width];
+                if (y + 1) % block == 0 || y == sweep_hi - 1 {
+                    run_up.copy_from_slice(row);
+                } else {
+                    for (slot, &v) in run_up.iter_mut().zip(row.iter()) {
+                        if v > *slot {
+                            *slot = v;
+                        }
+                    }
+                }
+                // Emit out[y + r] from suffix[y] (run_up) and prefix[y + r].
+                let ty = y + radius;
+                if ty < y0 || ty >= y1 || ty < radius {
+                    // Rows below [y0, y1) belong to other bands; ty < r rows are
+                    // top-edge rows handled after the sweeps.
+                    continue;
+                }
+                let out_row = &mut band[(ty - y0) * width..(ty + 1 - y0) * width];
+                if ty + radius < height {
+                    let p_row = pre_row(ty + radius);
+                    for ((slot, &s), &p) in out_row.iter_mut().zip(run_up.iter()).zip(p_row.iter())
                     {
                         *slot = if s >= p { s } else { p };
                     }
+                } else {
+                    // Bottom edge (ty + r >= height): the window clamps to
+                    // [ty - r, height - 1].
+                    if ty - radius >= last_block_start {
+                        out_row.copy_from_slice(&run_up);
+                    } else {
+                        let last_row = pre_row(height - 1);
+                        for ((slot, &s), &p) in
+                            out_row.iter_mut().zip(run_up.iter()).zip(last_row.iter())
+                        {
+                            *slot = if s >= p { s } else { p };
+                        }
+                    }
                 }
             }
-        }
-        // Top-edge rows ty ∈ [y0, min(y1, radius)): the window clamps to
-        // [0, ty + r]; a narrow plane (ty + r >= height) reduces to
-        // prefix[height - 1].
-        for ty in y0..y1.min(radius) {
-            let out_row = &mut band[(ty - y0) * width..(ty + 1 - y0) * width];
-            if ty + radius < height {
-                out_row.copy_from_slice(pre_row(ty + radius));
-            } else {
-                out_row.copy_from_slice(pre_row(height - 1));
+            // Top-edge rows ty ∈ [y0, min(y1, radius)): the window clamps to
+            // [0, ty + r]; a narrow plane (ty + r >= height) reduces to
+            // prefix[height - 1].
+            for ty in y0..y1.min(radius) {
+                let out_row = &mut band[(ty - y0) * width..(ty + 1 - y0) * width];
+                if ty + radius < height {
+                    out_row.copy_from_slice(pre_row(ty + radius));
+                } else {
+                    out_row.copy_from_slice(pre_row(height - 1));
+                }
             }
-        }
+        });
     });
     out
 }
@@ -973,8 +1016,14 @@ pub(crate) fn estimate_paper_bg_f32(
     height: usize,
     radius: usize,
 ) -> Vec<f32> {
-    let dilated = dilate_max_f32(lumas, width, height, radius);
-    box_blur_f32(&dilated, width, height, radius)
+    let dilated = profile_scope!(
+        "paper_bg.dilate",
+        dilate_max_f32(lumas, width, height, radius)
+    );
+    profile_scope!(
+        "paper_bg.blur",
+        box_blur_f32(&dilated, width, height, radius)
+    )
 }
 
 fn restore_classical_with_scale(
@@ -993,7 +1042,10 @@ fn restore_classical_with_scale(
             lumas
         }
         None => {
-            owned_lumas = img.pixels().map(|p| rgb_luma(p.0)).collect();
+            owned_lumas = profile_scope!(
+                "classical.lumas",
+                img.pixels().map(|p| rgb_luma(p.0)).collect()
+            );
             &owned_lumas
         }
     };
@@ -1001,7 +1053,10 @@ fn restore_classical_with_scale(
     let paper_bg = match precomputed_bg {
         Some(bg) => bg,
         None => {
-            owned_bg = estimate_paper_bg_f32(lumas, w, h, cfg.blur_radius * scale_factor.max(1));
+            owned_bg = profile_scope!(
+                "classical.bg_estimate",
+                estimate_paper_bg_f32(lumas, w, h, cfg.blur_radius * scale_factor.max(1))
+            );
             &owned_bg
         }
     };
@@ -1022,29 +1077,35 @@ fn restore_classical_with_scale(
         *slot = (i as f32 / lut_n).powf(gamma);
     }
 
-    let mut darkened_plane = vec![0.0f32; w * h];
-    // Point-wise per pixel: banding cannot change any result.
-    crate::parallel::map_row_bands(&mut darkened_plane, w, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let idx = y0 * w + i;
-            let l = lumas[idx];
-            let local_bg = paper_bg[idx].max(0.25);
-            let normalized = (l / local_bg).clamp(0.0, 1.0);
-            let whitened = l * (1.0 - cfg.whiten_strength) + normalized * cfg.whiten_strength;
-            let stretched = ((whitened - black_lift) / denom).clamp(0.0, 1.0);
-            let t = stretched * lut_n;
-            let i = (t as usize).min(LUT_N - 1);
-            let frac = t - i as f32;
-            *slot = gamma_lut[i] + (gamma_lut[i + 1] - gamma_lut[i]) * frac;
-        }
+    let darkened_plane = profile_scope!("classical.darken", {
+        let mut darkened_plane = vec![0.0f32; w * h];
+        // Point-wise per pixel: banding cannot change any result.
+        crate::parallel::map_row_bands(&mut darkened_plane, w, |y0, band| {
+            for (i, slot) in band.iter_mut().enumerate() {
+                let idx = y0 * w + i;
+                let l = lumas[idx];
+                let local_bg = paper_bg[idx].max(0.25);
+                let normalized = (l / local_bg).clamp(0.0, 1.0);
+                let whitened = l * (1.0 - cfg.whiten_strength) + normalized * cfg.whiten_strength;
+                let stretched = ((whitened - black_lift) / denom).clamp(0.0, 1.0);
+                let t = stretched * lut_n;
+                let i = (t as usize).min(LUT_N - 1);
+                let frac = t - i as f32;
+                *slot = gamma_lut[i] + (gamma_lut[i + 1] - gamma_lut[i]) * frac;
+            }
+        });
+        darkened_plane
     });
 
     // Scale-aware unsharp mask on the darkened luminance plane so 2x edges sharpen crisply.
-    let fine = box_blur_f32(&darkened_plane, w, h, scale_factor.max(1));
+    let fine = profile_scope!(
+        "classical.fine_blur",
+        box_blur_f32(&darkened_plane, w, h, scale_factor.max(1))
+    );
 
     let mut out = RgbImage::new(w_u32, h_u32);
     let img_raw = img.as_raw();
-    {
+    profile_scope!("classical.sharpen_out", {
         let out_raw: &mut [u8] = &mut out;
         crate::parallel::map_row_bands(out_raw, w * 3, |y0, band| {
             for (i, slot) in band.chunks_exact_mut(3).enumerate() {
@@ -1067,7 +1128,7 @@ fn restore_classical_with_scale(
                 slot[2] = (b * 255.0).round() as u8;
             }
         });
-    }
+    });
     out
 }
 
@@ -1099,9 +1160,15 @@ pub(crate) fn restore_classical_2x(
             &owned_lumas_1x
         }
     };
-    let bg_1x = estimate_paper_bg_f32(lumas_1x, w, h, cfg.blur_radius);
-    let bg_2x = upsample_bilinear_f32(&bg_1x, w, h, w * 2, h * 2);
-    let upscaled = upscale_rgb_catrom_2x(img);
+    let bg_1x = profile_scope!(
+        "classical.bg_estimate",
+        estimate_paper_bg_f32(lumas_1x, w, h, cfg.blur_radius)
+    );
+    let bg_2x = profile_scope!(
+        "classical.bg_upsample",
+        upsample_bilinear_f32(&bg_1x, w, h, w * 2, h * 2)
+    );
+    let upscaled = profile_scope!("classical.upscale2x", upscale_rgb_catrom_2x(img));
     restore_classical_with_scale(&upscaled, cfg, 2, Some(&bg_2x), None)
 }
 

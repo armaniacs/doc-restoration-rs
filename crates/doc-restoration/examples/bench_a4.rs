@@ -6,6 +6,10 @@
 //! Example:
 //!   cargo build --release -p doc-restoration --example bench_a4
 //!   /usr/bin/time -l target/release/examples/bench_a4 --only classical-1x --runs 3
+//!
+//! Stage breakdown (`--stages`) requires the `profile` feature:
+//!   cargo build --release -p doc-restoration --example bench_a4 --features profile
+//!   target/release/examples/bench_a4 --only classical-1x --runs 5 --stages
 
 use std::env;
 use std::path::PathBuf;
@@ -27,6 +31,8 @@ struct BenchConfig {
     threads: usize,
     runs: usize,
     override_size: Option<(u32, u32)>,
+    stages: bool,
+    hash: bool,
 }
 
 fn synthetic_a4_page(width: u32, height: u32) -> DynamicImage {
@@ -108,6 +114,8 @@ fn parse_args() -> Result<BenchConfig, String> {
         threads: 0,
         runs: 3,
         override_size: None,
+        stages: false,
+        hash: false,
     };
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -159,6 +167,8 @@ fn parse_args() -> Result<BenchConfig, String> {
                     .ok_or_else(|| "--size requires WxH".to_string())?;
                 cfg.override_size = Some(parse_size(&v)?);
             }
+            "--stages" => cfg.stages = true,
+            "--hash" => cfg.hash = true,
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -190,10 +200,27 @@ fn measure_target(
         ..RestorerConfig::default()
     })?;
 
-    let run_once = || -> Result<(u32, u32, f64), Box<dyn std::error::Error + Send + Sync>> {
+    #[cfg(feature = "profile")]
+    let mut stage_runs: Vec<std::collections::BTreeMap<&'static str, f64>> = Vec::new();
+
+    #[allow(unused_mut)]
+    let mut run_once = || -> Result<(u32, u32, f64), Box<dyn std::error::Error + Send + Sync>> {
+        #[cfg(feature = "profile")]
+        let _ = doc_restoration::profile::take();
         let t0 = Instant::now();
         let res = restorer.restore_image(&img, req)?;
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        #[cfg(feature = "profile")]
+        {
+            let mut per_run: std::collections::BTreeMap<&'static str, f64> =
+                std::collections::BTreeMap::new();
+            for rec in doc_restoration::profile::take() {
+                *per_run.entry(rec.name).or_insert(0.0) += rec.elapsed.as_secs_f64() * 1000.0;
+            }
+            if cfg.stages {
+                stage_runs.push(per_run);
+            }
+        }
         Ok((res.image.width(), res.image.height(), ms))
     };
 
@@ -203,19 +230,76 @@ fn measure_target(
         let (_, _, ms) = run_once()?;
         times.push(ms);
     }
+    #[cfg(feature = "profile")]
+    if cfg.stages && !stage_runs.is_empty() {
+        stage_runs.remove(0); // drop the warmup run
+    }
     times.sort_by(|a, b| a.total_cmp(b));
     let min_ms = times[0];
     let max_ms = times[times.len() - 1];
     let median_ms = times[times.len() / 2];
 
+    let stages_json = {
+        #[cfg(feature = "profile")]
+        {
+            if cfg.stages {
+                let mut per_name: std::collections::BTreeMap<&'static str, Vec<f64>> =
+                    std::collections::BTreeMap::new();
+                for run in &stage_runs {
+                    for (k, &v) in run {
+                        per_name.entry(k).or_default().push(v);
+                    }
+                }
+                let mut medians: Vec<(&'static str, f64)> = per_name
+                    .into_iter()
+                    .map(|(k, mut vs)| {
+                        vs.sort_by(|a, b| a.total_cmp(b));
+                        (k, vs[vs.len() / 2])
+                    })
+                    .collect();
+                medians.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+                let body = medians
+                    .iter()
+                    .map(|(k, v)| format!("\"{k}\":{v:.3}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(",\"stages_ms\":{{{body}}}")
+            } else {
+                String::new()
+            }
+        }
+        #[cfg(not(feature = "profile"))]
+        {
+            String::new()
+        }
+    };
+
+    let hash_json = if cfg.hash {
+        use sha2::{Digest, Sha256};
+        let res = restorer.restore_image(&img, req)?;
+        let rgb = res.image.to_rgb8();
+        let digest = Sha256::digest(rgb.as_raw());
+        let mut hex = String::with_capacity(64);
+        for b in digest {
+            hex.push_str(&format!("{b:02x}"));
+        }
+        format!(",\"output_sha256\":\"{hex}\"")
+    } else {
+        String::new()
+    };
+
     println!(
-        "{{\"target\":\"{name}\",\"input\":\"{}x{}\",\"output\":\"{ow}x{oh}\",\"region\":\"{region_label}\",\"threads\":{},\"runs\":{},\"warmup_ms\":{warmup_ms:.2},\"median_ms\":{median_ms:.2},\"min_ms\":{min_ms:.2},\"max_ms\":{max_ms:.2}}}",
+        "{{\"target\":\"{name}\",\"input\":\"{}x{}\",\"output\":\"{ow}x{oh}\",\"region\":\"{region_label}\",\"threads\":{},\"runs\":{},\"warmup_ms\":{warmup_ms:.2},\"median_ms\":{median_ms:.2},\"min_ms\":{min_ms:.2},\"max_ms\":{max_ms:.2}{stages_json}{hash_json}}}",
         in_size.0, in_size.1, cfg.threads, cfg.runs
     );
     Ok(())
 }
 
 fn run_all(cfg: &BenchConfig) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if cfg.stages {
+        #[cfg(not(feature = "profile"))]
+        return Err("--stages requires building bench_a4 with `--features profile`".into());
+    }
     let wants = |name: &str| match cfg.only.as_deref() {
         None => true,
         Some(only) => only == name,

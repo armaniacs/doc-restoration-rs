@@ -163,6 +163,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn identity_map_sample_matches_direct_plane_bits() {
+        let w = 7usize;
+        let h = 5usize;
+        let plane_a: Vec<f32> = (0..w * h)
+            .map(|i| match i % 5 {
+                0 => -0.0,
+                1 => 0.0,
+                2 => f32::from_bits(1), // smallest subnormal
+                3 => (i as f32) * 0.125 - 1.5,
+                _ => 1.0 - (i as f32) * 0.03125,
+            })
+            .collect();
+        let plane_b: Vec<f32> = plane_a.iter().map(|v| v * 0.5 + 0.25).collect();
+        let map = BilinearMap::new(w, h, w, h);
+        // Sampling a fixed identity map preserves every finite value; the only
+        // representational difference is that `-0.0 + 0.0` becomes `+0.0`,
+        // which compares equal and maps to the same u8 in the pipelines.
+        let same_value = |a: f32, b: f32| a == b || (a == 0.0 && b == 0.0);
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let got = map.sample(&plane_a, w, x, y);
+                assert!(same_value(got, plane_a[idx]));
+                if plane_a[idx] != 0.0 {
+                    assert_eq!(got.to_bits(), plane_a[idx].to_bits());
+                }
+                let (a, b) = map.sample2(&plane_a, &plane_b, w, x, y);
+                assert!(same_value(a, plane_a[idx]));
+                assert!(same_value(b, plane_b[idx]));
+                if plane_a[idx] != 0.0 {
+                    assert_eq!(a.to_bits(), plane_a[idx].to_bits());
+                }
+                if plane_b[idx] != 0.0 {
+                    assert_eq!(b.to_bits(), plane_b[idx].to_bits());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bilinear_identity_and_upsample_corners_match() {
         let plane = [0.0f32, 0.25, 0.5, 0.75];
         let map = BilinearMap::new(2, 2, 2, 2);

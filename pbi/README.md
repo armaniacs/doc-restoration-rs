@@ -11,14 +11,18 @@
 | 参考 6.83 | [2026-12-20-27-backlog-optional-research-dissemination.md](2026-12-20-27-backlog-optional-research-dissemination.md) | 研究成果の発信（任意・学会発表／技術記事／論文ドラフト） | backlog | PBI-25 完了後・価値ある成果とオーナー希望がある場合のみ | 3 | 任意・ON HOLD（主シーケンス外） |
 | 0.67 | [2026-12-20-33-backlog-inference-backend-comparison-spike.md](2026-12-20-33-backlog-inference-backend-comparison-spike.md) | 推論バックエンド比較スパイク（低優先） | backlog | PBI-23, PBI-28 | 3 | 任意・低優先 |
 
-### 次ラウンド候補（RICE 評価は起票時に実施）
+### 次ラウンド（2026-12-31 RICE 起票）
 
-PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-backlog-why-why-analysis-30x3-round2.md)）で導出した候補。共通根因は (A) f32 プレーン間のメモリトラフィック（cold DRAM 律速）と (B) analysis rest 約 12ms / classical 本体約 10ms の未分解:
+PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-backlog-why-why-analysis-30x3-round2.md)）で導出した候補。共通根因は (A) f32 プレーン間のメモリトラフィック（cold DRAM 律速）と (B) analysis rest 約 12ms / classical 本体約 10ms の未分解。相対 RICE（R=影響範囲 1-5, I=1-3, C=0-1, E=SP）で順序付け、PBI-46 が他候補を解禁する依存。
 
-1. ステージ内訳の恒久計測（criterion 化 + analysis/classical 内訳の分解。分解が先行改善を解禁する）
-2. dilate の r4〜r7 閾値最適化と明示 SIMD 水平 max の試作
-3. scratch pool（プレーン再利用）の安全な設計評価（unsafe 対効果）
-4. BilinearMap 再利用と ht_core bool 直接演算の小粒最適化
+| RICE | ファイル | 概要 | 状態 |
+|---:|---|---|---|
+| 30.0 | [2026-12-31-46-backlog-permanent-stage-profiling.md](archive/2026-12-31-46-backlog-permanent-stage-profiling.md) | ステージ内訳の恒久計測（`profile` feature + `bench_a4 --stages` / `--hash`）と analysis/classical 分解 | 完了（[結果メモ](archive/2026-12-31-46-backlog-permanent-stage-profiling-results.md)） |
+| 19.0 | [2026-12-31-47-backlog-identity-bilinear-fast-path.md](archive/2026-12-31-47-backlog-identity-bilinear-fast-path.md) | 1x 恒等 BilinearMap の直接参照 fast path（whiten/snap） | 完了・採用（[結果メモ](archive/2026-12-31-47-backlog-identity-bilinear-fast-path-results.md)） |
+| - | [2026-12-31-48-backlog-rgb-blur-fusion.md](archive/2026-12-31-48-backlog-rgb-blur-fusion.md) | RGB 展開と box blur の融合（analysis.blurred_rgb） | **不採用**（実測 5.93→7.96ms 悪化。[結果メモ](archive/2026-12-31-48-backlog-rgb-blur-fusion-results.md)） |
+| 3.0 | （未起票） | 背景推定の重複削減（bg12 2 回 9.4ms の設計評価） | 候補 |
+| 3.0 | （未起票） | dilate r3 切替点・箱 blur 水平パス改善・行内 ILP / SIMD 試作 | 候補 |
+| 1.0 | （未起票） | scratch pool（プレーン再利用）の安全な設計評価（unsafe 対効果） | 候補 |
 
 なお、GUI 実機での体感確認（実スキャン 150dpi / 300dpi、PBI-44 の Gate 1 代替の宿題）が未実施。e2e-gui smoke タイムアウトの切り分けは 2026-12-30 に完了（[PBI-44 結果メモの追記](archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation-results.md)）: 負荷下で WKWebView のメッセージ配送が非決定的に停滞する環境起因で、watchdog 300 秒化と e2e スクリプトの高負荷スキップ / 失敗時リトライで緩和済み。
 
@@ -28,6 +32,14 @@ PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-back
 - `hal-utokyo/Manga109-s` 承認取得後のゼロショット外部ベンチマーク実測（PBI-38 継続）
 
 ## アーカイブ履歴（`pbi/archive/`）
+
+### 性能改善ラウンド（2026-12-31）
+
+| 順序 | PBI | 概要 | 結果メモ / 状態 |
+|---|---|---|---|
+| 1 | [PBI-46](archive/2026-12-31-46-backlog-permanent-stage-profiling.md) | ステージ内訳の恒久計測（`profile` feature + `bench_a4 --stages` / `--hash`）と analysis/classical 分解（1x 90.9ms の内訳を取得、dilate+blur で ~50%） | 完了（[結果メモ](archive/2026-12-31-46-backlog-permanent-stage-profiling-results.md)） |
+| 2 | [PBI-47](archive/2026-12-31-47-backlog-identity-bilinear-fast-path.md) | 1x 恒等 BilinearMap の直接参照 fast path（whiten/snap。命令数 -6.1%、出力 SHA-256 完全一致） | 完了・採用（[結果メモ](archive/2026-12-31-47-backlog-identity-bilinear-fast-path-results.md)） |
+| 3 | [PBI-48](archive/2026-12-31-48-backlog-rgb-blur-fusion.md) | RGB 展開と box blur の融合（analysis.blurred_rgb の unpack 除去） | **不採用**（実測 5.93→7.96ms 悪化。[結果メモ](archive/2026-12-31-48-backlog-rgb-blur-fusion-results.md)） |
 
 ### 性能改善ラウンド（2026-12-29）
 
