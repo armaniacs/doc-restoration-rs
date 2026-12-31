@@ -1,4 +1,4 @@
-//! Shared pure-Rust PDF/JPEG/PNG pipeline for `doc-restoration` CLI and GUI.
+//! Shared pure-Rust PDF/JPEG/PNG/WebP pipeline for `doc-restoration` CLI and GUI.
 
 pub mod error;
 pub mod options;

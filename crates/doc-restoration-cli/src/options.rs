@@ -16,6 +16,7 @@ pub enum InputFormat {
     Pdf,
     Png,
     Jpeg,
+    WebP,
 }
 
 /// Supported output document/image formats.
@@ -25,6 +26,7 @@ pub enum OutputFormat {
     Pdf,
     Png,
     Jpeg,
+    WebP,
 }
 
 /// Restoration method choice shared across CLI flags and GUI controls.
@@ -80,7 +82,7 @@ pub struct ProgressEvent {
     pub elapsed_ms: u64,
 }
 
-/// Shared typed options for restoring a PDF, JPEG, or PNG.
+/// Shared typed options for restoring a PDF, JPEG, PNG, or WebP.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RestoreOptions {
     pub scale: ScaleMode,
@@ -92,9 +94,15 @@ pub struct RestoreOptions {
     pub text_region: TextRegionConfig,
     pub dpi: f32,
     pub jpeg_quality: u8,
+    #[serde(default = "default_webp_quality")]
+    pub webp_quality: u8,
     /// Optional 1-based page selection expression (e.g., `"1-3,5"`).
     pub pages: Option<String>,
     pub max_input_pixels: u64,
+}
+
+fn default_webp_quality() -> u8 {
+    90
 }
 
 impl Default for RestoreOptions {
@@ -108,6 +116,7 @@ impl Default for RestoreOptions {
             text_region: TextRegionConfig::default(),
             dpi: 150.0,
             jpeg_quality: 90,
+            webp_quality: 90,
             pages: None,
             max_input_pixels: 25_000_000,
         }
@@ -126,6 +135,12 @@ impl RestoreOptions {
             return Err(AppError::InvalidInput(format!(
                 "jpeg_quality must be in 1..=100, got {}",
                 self.jpeg_quality
+            )));
+        }
+        if !(1..=100).contains(&self.webp_quality) {
+            return Err(AppError::InvalidInput(format!(
+                "webp_quality must be in 1..=100, got {}",
+                self.webp_quality
             )));
         }
         if self.max_input_pixels == 0 {
@@ -180,8 +195,9 @@ pub fn detect_input_format(path: &Path) -> Result<InputFormat, AppError> {
         "pdf" => Ok(InputFormat::Pdf),
         "png" => Ok(InputFormat::Png),
         "jpg" | "jpeg" => Ok(InputFormat::Jpeg),
+        "webp" => Ok(InputFormat::WebP),
         _ => Err(AppError::UnsupportedFormat(format!(
-            "unsupported input extension for {} (expected pdf, png, jpg, or jpeg)",
+            "unsupported input extension for {} (expected pdf, png, jpg, jpeg, or webp)",
             path.display()
         ))),
     }
@@ -198,8 +214,9 @@ pub fn detect_output_format(path: &Path) -> Result<OutputFormat, AppError> {
         "pdf" => Ok(OutputFormat::Pdf),
         "png" => Ok(OutputFormat::Png),
         "jpg" | "jpeg" => Ok(OutputFormat::Jpeg),
+        "webp" => Ok(OutputFormat::WebP),
         _ => Err(AppError::UnsupportedFormat(format!(
-            "unsupported output extension for {} (expected pdf, png, jpg, or jpeg)",
+            "unsupported output extension for {} (expected pdf, png, jpg, jpeg, or webp)",
             path.display()
         ))),
     }
@@ -346,6 +363,37 @@ mod tests {
             ..RestoreOptions::default()
         };
         assert!(bad_q.validate().is_err());
+
+        let bad_webp_q = RestoreOptions {
+            webp_quality: 0,
+            ..RestoreOptions::default()
+        };
+        assert!(bad_webp_q.validate().is_err());
+        let too_high_webp_q = RestoreOptions {
+            webp_quality: 101,
+            ..RestoreOptions::default()
+        };
+        assert!(too_high_webp_q.validate().is_err());
+        let min_webp_q = RestoreOptions {
+            webp_quality: 1,
+            ..RestoreOptions::default()
+        };
+        assert!(min_webp_q.validate().is_ok());
+        let max_webp_q = RestoreOptions {
+            webp_quality: 100,
+            ..RestoreOptions::default()
+        };
+        assert!(max_webp_q.validate().is_ok());
+    }
+
+    #[test]
+    fn restore_options_deserialize_legacy_json_without_webp_quality() {
+        let mut value = serde_json::to_value(RestoreOptions::default()).unwrap();
+        value.as_object_mut().unwrap().remove("webp_quality");
+        let parsed: RestoreOptions = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.webp_quality, 90);
+        let json = serde_json::to_value(RestoreOptions::default()).unwrap();
+        assert_eq!(json.get("webp_quality").and_then(|v| v.as_u64()), Some(90));
     }
 
     #[test]
@@ -406,10 +454,28 @@ mod tests {
             InputFormat::Jpeg
         );
         assert_eq!(
+            detect_input_format(Path::new("a.WEBP")).unwrap(),
+            InputFormat::WebP
+        );
+        assert_eq!(
             detect_output_format(Path::new("out.png")).unwrap(),
             OutputFormat::Png
         );
-        assert!(detect_input_format(Path::new("a.bmp")).is_err());
-        assert!(detect_output_format(Path::new("a.tiff")).is_err());
+        assert_eq!(
+            detect_output_format(Path::new("out.webp")).unwrap(),
+            OutputFormat::WebP
+        );
+        let bad_in = detect_input_format(Path::new("a.bmp")).unwrap_err();
+        assert!(bad_in.to_string().contains("webp"));
+        let bad_out = detect_output_format(Path::new("a.tiff")).unwrap_err();
+        assert!(bad_out.to_string().contains("webp"));
+        assert_eq!(
+            serde_json::to_string(&InputFormat::WebP).unwrap(),
+            "\"webp\""
+        );
+        assert_eq!(
+            serde_json::to_string(&OutputFormat::WebP).unwrap(),
+            "\"webp\""
+        );
     }
 }

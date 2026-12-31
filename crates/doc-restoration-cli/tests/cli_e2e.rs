@@ -506,3 +506,70 @@ fn bdd_cli_whiten_bg_default_and_no_whiten_bg_flag() {
         "--no-whiten-bg must preserve original margin tone, got {kp:?}"
     );
 }
+
+#[test]
+fn bdd_cli_webp_input_output_and_quality_flag() {
+    let tmp = TempDir::new().unwrap();
+    let in_png = tmp.path().join("scan.png");
+    let out_webp = tmp.path().join("restored.webp");
+    let out_png = tmp.path().join("from-webp.png");
+    synthetic_rgb(96, 72).save(&in_png).unwrap();
+
+    let status = Command::new(cli_bin())
+        .args([
+            "restore",
+            in_png.to_str().unwrap(),
+            "-o",
+            out_webp.to_str().unwrap(),
+            "--scale",
+            "1x",
+            "--webp-quality",
+            "90",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success(), "restore to WebP must succeed");
+    let decoded = image::open(&out_webp).expect("output must be a valid WebP");
+    assert_eq!((decoded.width(), decoded.height()), (96, 72));
+
+    let inspect = Command::new(cli_bin())
+        .args(["inspect", out_webp.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(inspect.status.success());
+    assert!(
+        String::from_utf8_lossy(&inspect.stdout).contains("WebP"),
+        "inspect should report WebP, got: {}",
+        String::from_utf8_lossy(&inspect.stdout)
+    );
+
+    let status = Command::new(cli_bin())
+        .args([
+            "restore",
+            out_webp.to_str().unwrap(),
+            "-o",
+            out_png.to_str().unwrap(),
+            "--scale",
+            "1x",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success(), "restore from WebP to PNG must succeed");
+    let png = image::open(&out_png).unwrap();
+    assert_eq!((png.width(), png.height()), (96, 72));
+
+    let bad_out = tmp.path().join("bad-quality.webp");
+    assert!(!Command::new(cli_bin())
+        .args([
+            "restore",
+            in_png.to_str().unwrap(),
+            "-o",
+            bad_out.to_str().unwrap(),
+            "--webp-quality",
+            "0",
+        ])
+        .status()
+        .unwrap()
+        .success());
+    assert!(!bad_out.exists());
+}

@@ -56,3 +56,19 @@ SHA-256 verification metadata in `crates/doc-restoration/manifest.json`:
     SHA-256: 65cd0e2a8b2a9dcf2b853e21c089ce4304ea7fd6e5568fe0fd7cbb9a043401f3
   - doc-restoration-2x-textfirst-t256-v0.1.0.onnx
     SHA-256: 8fb59ef0aea9ee87bfa1d8ffea1b00acfd18a04bc9e943ef6b512d810aede45d
+
+
+== WebP Support Crates (CLI / GUI, not bundled separately) ==
+
+WebP decoding and lossy encoding in `doc-restoration-cli` and `doc-restoration-gui`
+use the following pure-Rust crate dependencies (fetched by Cargo, not vendored):
+
+- `webp-lossy` 0.2.0
+  License: MIT OR Apache-2.0
+  Source: https://github.com/AlakazamLabs/webp
+  Note: pure safe Rust (`#![forbid(unsafe_code)]`) lossy WebP encoder.
+
+- `image-webp` (enabled via the `image` crate `webp` feature)
+  License: MIT OR Apache-2.0
+  Source: https://github.com/image-rs/image-webp
+  Note: pure-Rust WebP decoder used by the `image` crate.

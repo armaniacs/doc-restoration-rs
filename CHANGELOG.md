@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- WebP image input and output in the CLI and GUI (PBI-49): CLI `inspect` / `restore` /
+  `compare` accept `.webp` files, `restore -o out.webp` writes lossy WebP via the pure-Rust
+  `webp-lossy` encoder, and `--webp-quality` (default 90, 1..=100) controls quality. The GUI
+  opens `.webp` files and offers PNG / JPEG / WebP filters in the export dialog; the existing
+  quality field is shared as "JPEG / WebP quality". WebP image output is single-page only,
+  matching PNG/JPEG. The core `doc-restoration` crate stays format-agnostic and the default
+  build remains pure Rust.
+
+### Notes
+- `webp-lossy` 0.2.0 (MIT OR Apache-2.0) and `image-webp` (MIT OR Apache-2.0) are newly
+  recorded in `NOTICE`. Existing PNG/JPEG/PDF output behavior is unchanged.
+
 ## [0.4.2] - 2026-12-31
 
 ### Added

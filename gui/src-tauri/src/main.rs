@@ -331,6 +331,7 @@ impl GuiSideOptions {
             classical,
             dpi: self.dpi,
             jpeg_quality: self.jpeg_quality,
+            webp_quality: self.jpeg_quality,
             pages,
             ..RestoreOptions::default()
         };
@@ -869,11 +870,18 @@ mod tests {
 
     #[test]
     fn gui_side_options_convert_valid_and_reject_invalid() {
-        let valid = sample_side("2x", "classical", "text-first")
+        let mut valid_side = sample_side("2x", "classical", "text-first");
+        valid_side.jpeg_quality = 77;
+        let valid = valid_side
             .to_restore_options(None)
             .expect("valid classical 2x");
         assert_eq!(valid.scale, ScaleMode::X2);
         assert_eq!(valid.region, RegionChoice::TextFirst);
+        assert_eq!(valid.jpeg_quality, 77);
+        assert_eq!(
+            valid.webp_quality, 77,
+            "GUI shared quality field must set both JPEG and WebP quality"
+        );
 
         let mut onnx = sample_side("1x", "onnx", "full-page");
         assert!(onnx.to_restore_options(None).is_err());

@@ -33,6 +33,12 @@ PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-back
 
 ## アーカイブ履歴（`pbi/archive/`）
 
+### 機能追加（2027-01-01）
+
+| 順序 | PBI | 概要 | 結果メモ / 状態 |
+|---|---|---|---|
+| 1 | [PBI-49](archive/2027-01-01-49-backlog-webp-format-support.md) | WebP フォーマット対応（CLI/GUI 入出力、純 Rust `webp-lossy` で lossy 必須、`--webp-quality` 既定 90） | 完了（[結果メモ](archive/2027-01-01-49-backlog-webp-format-support-results.md)） |
+
 ### 性能改善ラウンド（2026-12-31）
 
 | 順序 | PBI | 概要 | 結果メモ / 状態 |

@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -49,7 +49,7 @@ pub struct CompareSummary {
     pub elapsed_ms: u64,
 }
 
-/// An opened PDF/JPEG/PNG input that can be inspected and read page by page
+/// An opened PDF/JPEG/PNG/WebP input that can be inspected and read page by page
 /// without re-parsing the underlying document for every page.
 pub enum InputDocument {
     Pdf(Box<PdfSession>),
@@ -66,7 +66,7 @@ impl InputDocument {
         let format = detect_input_format(path)?;
         match format {
             InputFormat::Pdf => Ok(Self::Pdf(Box::new(PdfSession::open(path)?))),
-            InputFormat::Png | InputFormat::Jpeg => {
+            InputFormat::Png | InputFormat::Jpeg | InputFormat::WebP => {
                 if !path.is_file() {
                     return Err(AppError::InvalidInput(format!(
                         "file not found: {}",
@@ -157,12 +157,12 @@ impl InputDocument {
     }
 }
 
-/// Inspects a PDF, JPEG, or PNG input file.
+/// Inspects a PDF, JPEG, PNG, or WebP input file.
 pub fn inspect_input(path: &Path) -> Result<DocumentInfo, AppError> {
     InputDocument::open(path)?.info()
 }
 
-/// Loads one 1-based page from PDF, JPEG, or PNG as RGB `DynamicImage` plus geometry.
+/// Loads one 1-based page from PDF, JPEG, PNG, or WebP as RGB `DynamicImage` plus geometry.
 pub fn load_page(
     path: &Path,
     page_number: usize,
@@ -192,7 +192,7 @@ pub fn preview_page(
     })
 }
 
-/// Restores a PDF, JPEG, or PNG file atomically with progress reporting and cancellation support.
+/// Restores a PDF, JPEG, PNG, or WebP file atomically with progress reporting and cancellation support.
 pub fn restore_file<F>(
     input: &Path,
     output: &Path,
@@ -211,7 +211,10 @@ where
     let info = document.info()?;
     let selected_pages = resolve_pages(&opts.pages, info.page_count)?;
 
-    if matches!(output_format, OutputFormat::Png | OutputFormat::Jpeg) && selected_pages.len() != 1
+    if matches!(
+        output_format,
+        OutputFormat::Png | OutputFormat::Jpeg | OutputFormat::WebP
+    ) && selected_pages.len() != 1
     {
         return Err(AppError::InvalidInput(format!(
             "image output ({output_format:?}) requires exactly 1 page; specify --pages <n> (selected {})",
@@ -257,12 +260,13 @@ where
 
     match output_format {
         OutputFormat::Pdf => write_pdf_from_pages(&rendered_pages, output, opts.jpeg_quality)?,
-        OutputFormat::Png | OutputFormat::Jpeg => {
+        OutputFormat::Png | OutputFormat::Jpeg | OutputFormat::WebP => {
             save_image_atomic(
                 &rendered_pages[0].0,
                 output,
                 output_format,
                 opts.jpeg_quality,
+                opts.webp_quality,
             )?;
         }
     }
@@ -322,13 +326,25 @@ where
             let rgb = res.image.to_rgb8();
             let safe_label = sanitize_label(label);
             let file_path = output_dir.join(format!("page-{page_num:04}-{safe_label}.png"));
-            save_image_atomic(&rgb, &file_path, OutputFormat::Png, 100)?;
+            save_image_atomic(
+                &rgb,
+                &file_path,
+                OutputFormat::Png,
+                100,
+                RestoreOptions::default().webp_quality,
+            )?;
             written_files.push(file_path);
             panels.push(rgb);
         }
         let strip = build_side_by_side_strip(&panels);
         let strip_path = output_dir.join(format!("page-{page_num:04}-compare.png"));
-        save_image_atomic(&strip, &strip_path, OutputFormat::Png, 100)?;
+        save_image_atomic(
+            &strip,
+            &strip_path,
+            OutputFormat::Png,
+            100,
+            RestoreOptions::default().webp_quality,
+        )?;
         written_files.push(strip_path);
     }
 
@@ -347,6 +363,7 @@ pub fn save_image_atomic(
     output: &Path,
     format: OutputFormat,
     jpeg_quality: u8,
+    webp_quality: u8,
 ) -> Result<(), AppError> {
     let parent = output.parent().unwrap_or_else(|| Path::new("."));
     let parent = if parent.as_os_str().is_empty() {
@@ -373,6 +390,13 @@ pub fn save_image_atomic(
                         ColorType::Rgb8.into(),
                     )
                     .map_err(|e| AppError::InvalidInput(format!("JPEG encode failed: {e}")))?;
+            }
+            OutputFormat::WebP => {
+                let config = webp_lossy::Config::new(f32::from(webp_quality)).with_method(1);
+                let bytes = webp_lossy::Encoder::new(config)
+                    .encode_rgb(img.width(), img.height(), img.as_raw())
+                    .map_err(|e| AppError::InvalidInput(format!("WebP encode failed: {e}")))?;
+                writer.write_all(&bytes)?;
             }
             OutputFormat::Pdf => {
                 return Err(AppError::InvalidInput(
@@ -495,5 +519,138 @@ mod tests {
             "restore_file must parse the PDF once for all pages"
         );
         assert!(output.exists());
+    }
+
+    fn synthetic_webp_source() -> RgbImage {
+        let (w, h) = (160u32, 120u32);
+        let mut img = RgbImage::from_pixel(w, h, Rgb([238, 236, 231]));
+        for row in (12..h - 10).step_by(18) {
+            for x in (10..w - 20).step_by(10) {
+                for dy in 0..9 {
+                    img.put_pixel(x, row + dy, Rgb([70, 70, 70]));
+                    img.put_pixel(x + 1, row + dy, Rgb([75, 75, 75]));
+                }
+            }
+        }
+        for y in 78..112 {
+            for x in 95..152 {
+                let r = (140 + (x - 95) * 2).min(245) as u8;
+                let g = (70 + (y - 78) * 2).min(220) as u8;
+                img.put_pixel(x, y, Rgb([r, g, 55]));
+            }
+        }
+        img
+    }
+
+    fn encode_webp_bytes(img: &RgbImage, quality: u8) -> Vec<u8> {
+        let config = webp_lossy::Config::new(f32::from(quality)).with_method(1);
+        webp_lossy::Encoder::new(config)
+            .encode_rgb(img.width(), img.height(), img.as_raw())
+            .expect("encode synthetic webp")
+    }
+
+    fn image_psnr_mad(a: &RgbImage, b: &RgbImage) -> (f64, f64) {
+        assert_eq!(a.dimensions(), b.dimensions());
+        let mut sq = 0.0f64;
+        let mut abs = 0.0f64;
+        let n = (a.as_raw().len()) as f64;
+        for (&x, &y) in a.as_raw().iter().zip(b.as_raw()) {
+            let d = f64::from(x) - f64::from(y);
+            sq += d * d;
+            abs += d.abs();
+        }
+        let mse = sq / n;
+        let psnr = if mse == 0.0 {
+            f64::INFINITY
+        } else {
+            10.0 * (255.0 * 255.0 / mse).log10()
+        };
+        (psnr, abs / n)
+    }
+
+    #[test]
+    fn bdd_webp_input_inspect_restore_and_quality() {
+        let dir = tempdir().unwrap();
+        let src = synthetic_webp_source();
+        let input = dir.path().join("scan.webp");
+        fs::write(&input, encode_webp_bytes(&src, 95)).unwrap();
+
+        let info = inspect_input(&input).expect("inspect webp");
+        assert_eq!(info.format, InputFormat::WebP);
+        assert_eq!(info.page_count, 1);
+        assert_eq!(info.pages[0].embedded_image_size, Some((160, 120)));
+
+        let opts = RestoreOptions {
+            method: MethodChoice::Original,
+            background: doc_restoration::BackgroundPolicy::KeepOriginal,
+            ..RestoreOptions::default()
+        };
+        let out_webp = dir.path().join("restored.webp");
+        let summary = restore_file(&input, &out_webp, &opts, None, |_| {}).unwrap();
+        assert_eq!(summary.input_format, InputFormat::WebP);
+        assert_eq!(summary.output_format, OutputFormat::WebP);
+        assert_eq!(summary.processed_pages, 1);
+        assert!(out_webp.is_file());
+        let decoded = image::open(&out_webp)
+            .expect("decode output webp")
+            .to_rgb8();
+        assert_eq!(decoded.dimensions(), src.dimensions());
+        let (psnr, mad) = image_psnr_mad(&src, &decoded);
+        assert!(psnr > 30.0, "quality 90 webp PSNR too low: {psnr}");
+        assert!(mad < 8.0, "quality 90 webp MAD too high: {mad}");
+
+        // WebP input -> PNG and PNG input -> WebP both round-trip through the shared pipeline.
+        let out_png = dir.path().join("restored.png");
+        let summary_png = restore_file(&input, &out_png, &opts, None, |_| {}).unwrap();
+        assert_eq!(summary_png.output_format, OutputFormat::Png);
+        let png_img = image::open(&out_png).unwrap();
+        assert_eq!(png_img.width(), 160);
+        assert_eq!(png_img.height(), 120);
+        let out_from_png = dir.path().join("from-png.webp");
+        restore_file(&out_png, &out_from_png, &opts, None, |_| {}).unwrap();
+        let from_png = image::open(&out_from_png).unwrap();
+        assert_eq!((from_png.width(), from_png.height()), (160, 120));
+
+        // Lower quality must produce a smaller file and not better fidelity.
+        let out_low = dir.path().join("low.webp");
+        let opts_low = RestoreOptions {
+            webp_quality: 50,
+            ..opts.clone()
+        };
+        restore_file(&out_png, &out_low, &opts_low, None, |_| {}).unwrap();
+        let low_bytes = fs::metadata(&out_low).unwrap().len();
+        let high_bytes = fs::metadata(&out_from_png).unwrap().len();
+        assert!(
+            low_bytes < high_bytes,
+            "quality 50 file ({low_bytes} B) must be smaller than quality 90 ({high_bytes} B)"
+        );
+        let low_img = image::open(&out_low).unwrap().to_rgb8();
+        let png_src = image::open(&out_png).unwrap().to_rgb8();
+        let (low_psnr, low_mad) = image_psnr_mad(&png_src, &low_img);
+        let (high_psnr, high_mad) = image_psnr_mad(&png_src, &decoded);
+        assert!(low_psnr < high_psnr + 1.0 && low_mad > high_mad - 0.25);
+    }
+
+    #[test]
+    fn bdd_webp_rejects_multipage_pdf_and_corrupt_input() {
+        let _guard = PDF_SESSION_TEST_LOCK.lock().unwrap();
+        let dir = tempdir().unwrap();
+        let pdf = dir.path().join("two.pdf");
+        write_two_page_pdf(&pdf);
+        let out_webp = dir.path().join("multi.webp");
+        let err = restore_file(&pdf, &out_webp, &RestoreOptions::default(), None, |_| {})
+            .expect_err("multi-page image output must be rejected");
+        let msg = err.to_string();
+        assert!(msg.contains("exactly 1 page"), "unexpected error: {msg}");
+        assert!(!out_webp.exists());
+
+        let corrupt = dir.path().join("corrupt.webp");
+        fs::write(&corrupt, b"not a webp file").unwrap();
+        assert!(inspect_input(&corrupt).is_err());
+        let out_png = dir.path().join("corrupt.png");
+        assert!(
+            restore_file(&corrupt, &out_png, &RestoreOptions::default(), None, |_| {}).is_err()
+        );
+        assert!(!out_png.exists());
     }
 }
