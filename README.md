@@ -2,7 +2,7 @@
 
 スキャンされた日本語文書（入試問題など、読めるが薄くぼやっとした文字を含む PDF・JPEG・PNG・WebP）を、**人間の目で見て本番の印刷物のようにくっきり近づける**ための、権利クリーンな文書復元・超解像ツール群です。独立 Rust ライブラリ `doc-restoration` に加え、仕上がりをその場で比較・判断できる **CLI と Tauri v2 デスクトップ GUI** を同梱します。
 
-> 現在のステータス: **`v0.4.2` 公開済み（crates.io `doc-restoration = "=0.4.2"`・GitHub Release `v0.4.2` / 公式モデル `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`（図版保護つき印刷向け紙地白化 `BackgroundPolicy::WhitenPaper` 既定）、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。v0.4.0 で古典パイプラインを 1x -23.0% / 2x -54.7% に高速化し、v0.4.1 で GUI e2e smoke の負荷時タイムアウトを対策、v0.4.2 でステージ内訳の恒久計測（`profile` feature と `bench_a4 --stages` / `--hash`）と、v0.4.1 と画素完全一致の 1x 恒等 BilinearMap fast path を追加しました。リリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
+> 現在のステータス: **`v0.4.3` 公開済み（crates.io `doc-restoration = "=0.4.3"`・GitHub Release `v0.4.3` / 公式モデル `v0.1.0`）**。純 Rust ライブラリ `doc-restoration`（図版保護つき印刷向け紙地白化 `BackgroundPolicy::WhitenPaper` 既定）、CLI `doc-restoration-cli`、Tauri v2 目視評価 GUI `doc-restoration-gui`、および権利クリーンな 1x/2x 公式モデル（PBI-37c、実スキャン目視 `go` 承認済み）が揃っています。v0.4.0 で古典パイプラインを 1x -23.0% / 2x -54.7% に高速化し、v0.4.1 で GUI e2e smoke の負荷時タイムアウトを対策、v0.4.2 でステージ内訳の恒久計測（`profile` feature と `bench_a4 --stages` / `--hash`）と 1x 恒等 BilinearMap fast path を追加しました。v0.4.3 では CLI/GUI に WebP 入出力対応（`--webp-quality`、既定 90）を追加し、古典パイプラインをさらに高速化（dilate 小半径のベクトル化可能化と despeckle 背景推定の再利用、1x 中央値 98.4ms -> 80.5ms、出力は v0.4.2 と完全一致）しました。リリースは `make release-check` / `make release`（[docs/release-checklist.md](docs/release-checklist.md)）で一発実行できます。
 
 ## 目的と方針
 

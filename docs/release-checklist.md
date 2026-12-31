@@ -2,7 +2,7 @@
 
 `scripts/release.sh` と `Makefile` により、事前検査・パッケージ監査・タグ作成/push・GitHub Release 作成/アセットアップロード・crates.io publish を **1 コマンド** で冪等に実行できます。
 
-`v0.1.0`（2026-12-24）・`v0.1.1`（2026-12-24）・`v0.2.0`（2026-12-25）・`v0.3.0`（2026-12-26）・`v0.4.0`（2026-12-29）・`v0.4.1`（2026-12-30）・`v0.4.2`（2026-12-31）を公開済みです。公式 ONNX モデル 3 本 + `SHA256SUMS.txt` は GitHub Release `v0.1.0` に同梱され、`v0.4.2` まで互換維持しています。
+`v0.1.0`（2026-12-24）・`v0.1.1`（2026-12-24）・`v0.2.0`（2026-12-25）・`v0.3.0`（2026-12-26）・`v0.4.0`（2026-12-29）・`v0.4.1`（2026-12-30）・`v0.4.2`（2026-12-31）・`v0.4.3`（2027-01-01）を公開済みです。公式 ONNX モデル 3 本 + `SHA256SUMS.txt` は GitHub Release `v0.1.0` に同梱され、`v0.4.3` まで互換維持しています。
 
 ## 1. 標準手順（今後のリリース）
 
@@ -57,7 +57,9 @@ make package-check
   - `doc-restoration = "0.4.0"`（公開済み、2026-12-29。古典パイプライン 1x -23.0% / 2x -54.7%）
   - `doc-restoration = "0.4.1"`（公開済み、2026-12-30。GUI e2e smoke の負荷時タイムアウト対策）
   - `doc-restoration = "0.4.2"`（公開済み、2026-12-31。`profile` feature と `bench_a4 --stages` / `--hash`、1x 恒等 BilinearMap fast path。出力は v0.4.1 と画素完全一致）
+  - `doc-restoration = "0.4.3"`（公開済み、2027-01-01。CLI/GUI の WebP 入出力・`--webp-quality` と古典パイプライン高速化 PBI-51/52。出力は v0.4.2 と画素完全一致）
 - GitHub Release（リポジトリは `PUBLIC` 公開済み）:
+  - `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.4.3`（クレートのみ更新・公式モデル互換）
   - `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.4.2`（クレートのみ更新・公式モデル互換）
   - `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.4.1`（クレートのみ更新・公式モデル互換）
   - `https://github.com/armaniacs/doc-restoration-rs/releases/tag/v0.4.0`（クレートのみ更新・公式モデル互換）
