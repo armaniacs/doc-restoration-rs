@@ -6,13 +6,14 @@ use image::{DynamicImage, GrayImage, RgbImage};
 use rayon::prelude::*;
 
 use crate::classical::{
-    blurred_rgb_planes, despeckle_isolated_paper_specks, estimate_paper_bg_f32,
+    blurred_rgb_planes, despeckle_isolated_paper_specks_with_planes, estimate_paper_bg_f32,
     restore_classical_1x, restore_classical_2x, upscale_original_2x,
 };
 use crate::error::RestorationError;
 use crate::interp::BilinearMap;
 use crate::mask::{
-    estimate_text_mask, estimate_text_mask_with_halftone, feather_blend, luma_and_halftone_planes,
+    compute_luma_plane, estimate_text_mask, estimate_text_mask_with_halftone, feather_blend,
+    halftone_guard_planes,
 };
 use crate::onnx::{ModelResolver, OnnxExecution, PlanCache};
 use crate::paper::{analyze_paper_and_protection, snap_near_white_paper, whiten_paper_background};
@@ -99,14 +100,29 @@ impl Restorer {
             ccfg.validate()?;
         }
 
-        let working_rgb: Cow<'_, RgbImage> = match &req.method {
+        // Despeckle returns its luma and radius-12 paper background planes when it
+        // leaves the image unchanged; downstream stages reuse them instead of
+        // recomputing identical work.
+        let (working_rgb, mut reused_lumas, reused_bg12): (
+            Cow<'_, RgbImage>,
+            Option<Vec<f32>>,
+            Option<Vec<f32>>,
+        ) = match &req.method {
             RestorationMethod::Classical(ccfg) if ccfg.despeckle_max_area > 0 => {
-                Cow::Owned(profile_scope!(
+                let outcome = profile_scope!(
                     "restorer.despeckle",
-                    despeckle_isolated_paper_specks(&rgb, ccfg.despeckle_max_area)
-                ))
+                    despeckle_isolated_paper_specks_with_planes(&rgb, ccfg.despeckle_max_area)
+                );
+                match outcome.unchanged_planes {
+                    Some(planes) => (
+                        Cow::Owned(outcome.image),
+                        Some(planes.lumas),
+                        Some(planes.paper_bg12),
+                    ),
+                    None => (Cow::Owned(outcome.image), None, None),
+                }
             }
-            _ => Cow::Borrowed(&rgb),
+            _ => (Cow::Borrowed(&rgb), None, None),
         };
 
         // Luminance plus the radius-8 paper background are computed once and shared by
@@ -115,11 +131,15 @@ impl Restorer {
             || (req.background == BackgroundPolicy::WhitenPaper
                 && !matches!(req.method, RestorationMethod::Original));
         let planes = if need_planes {
-            let (lumas, ht_core, ht_guard) = profile_scope!(
-                "planes.luma_halftone",
-                luma_and_halftone_planes(&working_rgb)
-            );
             let (w, h) = working_rgb.dimensions();
+            let lumas = match reused_lumas.take() {
+                Some(lumas) => lumas,
+                None => profile_scope!("planes.luma", compute_luma_plane(&working_rgb)),
+            };
+            let (ht_core, ht_guard) = profile_scope!(
+                "planes.halftone",
+                halftone_guard_planes(&lumas, w as usize, h as usize)
+            );
             let bg8 = profile_scope!(
                 "planes.bg8",
                 estimate_paper_bg_f32(&lumas, w as usize, h as usize, 8)
@@ -188,15 +208,25 @@ impl Restorer {
             let text_path = match &req.method {
                 RestorationMethod::Original => unreachable!(),
                 RestorationMethod::Classical(ccfg) => {
-                    let lumas = planes.as_ref().map(|(lumas, _, _, _)| lumas.as_slice());
+                    let lumas = planes
+                        .as_ref()
+                        .map(|(lumas, _, _, _)| lumas.as_slice())
+                        .or(reused_lumas.as_deref());
+                    // The reused despeckle background plane is radius 12 on the 1x grid,
+                    // so it is only valid when the classical preset asks for the same radius.
+                    let precomputed_bg = if ccfg.blur_radius == 12 {
+                        reused_bg12.as_deref()
+                    } else {
+                        None
+                    };
                     match req.scale {
                         ScaleMode::X1 => profile_scope!(
                             "classical.total",
-                            restore_classical_1x(&working_rgb, ccfg, lumas)
+                            restore_classical_1x(&working_rgb, ccfg, lumas, precomputed_bg)
                         ),
                         ScaleMode::X2 => profile_scope!(
                             "classical.total",
-                            restore_classical_2x(&working_rgb, ccfg, lumas)
+                            restore_classical_2x(&working_rgb, ccfg, lumas, precomputed_bg)
                         ),
                     }
                 }

@@ -20,8 +20,10 @@ PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-back
 | 30.0 | [2026-12-31-46-backlog-permanent-stage-profiling.md](archive/2026-12-31-46-backlog-permanent-stage-profiling.md) | ステージ内訳の恒久計測（`profile` feature + `bench_a4 --stages` / `--hash`）と analysis/classical 分解 | 完了（[結果メモ](archive/2026-12-31-46-backlog-permanent-stage-profiling-results.md)） |
 | 19.0 | [2026-12-31-47-backlog-identity-bilinear-fast-path.md](archive/2026-12-31-47-backlog-identity-bilinear-fast-path.md) | 1x 恒等 BilinearMap の直接参照 fast path（whiten/snap） | 完了・採用（[結果メモ](archive/2026-12-31-47-backlog-identity-bilinear-fast-path-results.md)） |
 | - | [2026-12-31-48-backlog-rgb-blur-fusion.md](archive/2026-12-31-48-backlog-rgb-blur-fusion.md) | RGB 展開と box blur の融合（analysis.blurred_rgb） | **不採用**（実測 5.93→7.96ms 悪化。[結果メモ](archive/2026-12-31-48-backlog-rgb-blur-fusion-results.md)） |
-| 3.0 | （未起票） | 背景推定の重複削減（bg12 2 回 9.4ms の設計評価） | 候補 |
-| 3.0 | （未起票） | dilate r3 切替点・箱 blur 水平パス改善・行内 ILP / SIMD 試作 | 候補 |
+| - | [2027-01-01-50-backlog-box-blur-fused-bands.md](archive/2027-01-01-50-backlog-box-blur-fused-bands.md) | box_blur の水平・垂直パス融合（band-local 水平バッファ） | **不採用**（並列 1.47→1.51〜1.62ms 悪化。[結果メモ](archive/2027-01-01-50-backlog-box-blur-fused-bands-results.md)） |
+| - | [2027-01-01-52-backlog-reuse-despeckle-paper-bg.md](archive/2027-01-01-52-backlog-reuse-despeckle-paper-bg.md) | despeckle と classical の紙地背景推定の重複削減（未変更時のみ再利用） | 完了・採用（命令数 -6.7%、1x 中央値 80.05→75.45ms。[結果メモ](archive/2027-01-01-52-backlog-reuse-despeckle-paper-bg-results.md)） |
+| - | [2027-01-01-51-backlog-dilate-small-vectorizable.md](archive/2027-01-01-51-backlog-dilate-small-vectorizable.md) | dilate 小半径カーネル（r=1..=3）のベクトル化可能化 | 完了・採用（1x 86.0→79.3ms、-7.8%。[結果メモ](archive/2027-01-01-51-backlog-dilate-small-vectorizable-results.md)） |
+| 3.0 | （未起票） | 箱 blur 水平パス改善・行内 ILP / SIMD 試作 | 候補 |
 | 1.0 | （未起票） | scratch pool（プレーン再利用）の安全な設計評価（unsafe 対効果） | 候補 |
 
 なお、GUI 実機での体感確認（実スキャン 150dpi / 300dpi、PBI-44 の Gate 1 代替の宿題）が未実施。e2e-gui smoke タイムアウトの切り分けは 2026-12-30 に完了（[PBI-44 結果メモの追記](archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation-results.md)）: 負荷下で WKWebView のメッセージ配送が非決定的に停滞する環境起因で、watchdog 300 秒化と e2e スクリプトの高負荷スキップ / 失敗時リトライで緩和済み。
