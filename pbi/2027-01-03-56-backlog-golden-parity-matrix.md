@@ -37,13 +37,13 @@ Scenario: golden の不一致がテスト失敗として現れる
 
 ## 受け入れ基準
 
-- [ ] `crates/doc-restoration/tests/` に固定フィクスチャ生成と SHA-256 golden 比較の統合テストを追加（少なくとも 1x と 2x、2 サイズ以上、320x300 など既存 E2E と重複しない小サイズを含む）
-- [ ] threads=0 と threads=1 の両方で golden 一致を検証する
-- [ ] 不一致時にフィクスチャ名・期待 SHA-256・実測 SHA-256 を assertion message に含める
-- [ ] golden の初回値は 2027-01-02 ラウンドの変更後実装で取得し、導入前実装でも同じ値になることを記録する
-- [ ] テスト実行時間が過度に増えない（doc-restoration パッケージの dev opt-level=2 で数秒以内）
-- [ ] `cargo fmt` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace` がクリーン
-- [ ] フィクスチャ仕様と golden 更新手順をテストファイル冒頭または結果メモに記載
+- [x] `crates/doc-restoration/tests/` に固定フィクスチャ生成と SHA-256 golden 比較の統合テストを追加（少なくとも 1x と 2x、2 サイズ以上、320x300 など既存 E2E と重複しない小サイズを含む）
+- [x] threads=0 と threads=1 の両方で golden 一致を検証する
+- [x] 不一致時にフィクスチャ名・期待 SHA-256・実測 SHA-256 を assertion message に含める
+- [x] golden の初回値は 2027-01-02 ラウンドの変更後実装で取得し、導入前実装でも同じ値になることを記録する
+- [x] テスト実行時間が過度に増えない（doc-restoration パッケージの dev opt-level=2 で数秒以内）
+- [x] `cargo fmt` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace` がクリーン
+- [x] フィクスチャ仕様と golden 更新手順をテストファイル冒頭または結果メモに記載
 
 ## テスト戦略（t_wadaスタイル）
 
@@ -100,7 +100,15 @@ sed -n '1,180p' crates/doc-restoration/tests/restoration_e2e.rs
 
 ## Definition of Done
 
-- [ ] BDD シナリオが統合テストとして実装されパスする
-- [ ] 負の証明（golden 改変で失敗）を確認済み
-- [ ] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`make ci` がクリーン
-- [ ] 結果メモに実行時間と golden 値、更新手順を記録
+- [x] BDD シナリオが統合テストとして実装されパスする
+- [x] 負の証明（golden 改変で失敗）を確認済み
+- [x] `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`make ci` がクリーン
+- [x] 結果メモに実行時間と golden 値、更新手順を記録
+
+## 結果
+
+- 実装: `crates/doc-restoration/tests/parity_golden.rs`（新規、フィクスチャ 2 サイズ x 1x/2x x threads=0/1）
+- 結果メモ: [2027-01-03-56-backlog-golden-parity-matrix-results.md](archive/2027-01-03-56-backlog-golden-parity-matrix-results.md)
+- golden 初回値は PR #43 マージ後 main `79b1753` で取得し、変更前実装 `202b1be` でも同一値であることを一時 worktree で確認した。
+- 負の証明: golden 1 文字改変でテストが FAILED になり、fixture 名・サイズ・期待値・実測値が表示されることを確認して元に戻した。
+- 注意: `docs/eval/2027-01-02-classical-perf-round3.md` への参照追記は所有ファイル外のため coordinator が同期する。
