@@ -23,8 +23,20 @@ PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-back
 | - | [2027-01-01-50-backlog-box-blur-fused-bands.md](archive/2027-01-01-50-backlog-box-blur-fused-bands.md) | box_blur の水平・垂直パス融合（band-local 水平バッファ） | **不採用**（並列 1.47→1.51〜1.62ms 悪化。[結果メモ](archive/2027-01-01-50-backlog-box-blur-fused-bands-results.md)） |
 | - | [2027-01-01-52-backlog-reuse-despeckle-paper-bg.md](archive/2027-01-01-52-backlog-reuse-despeckle-paper-bg.md) | despeckle と classical の紙地背景推定の重複削減（未変更時のみ再利用） | 完了・採用（命令数 -6.7%、1x 中央値 80.05→75.45ms。[結果メモ](archive/2027-01-01-52-backlog-reuse-despeckle-paper-bg-results.md)） |
 | - | [2027-01-01-51-backlog-dilate-small-vectorizable.md](archive/2027-01-01-51-backlog-dilate-small-vectorizable.md) | dilate 小半径カーネル（r=1..=3）のベクトル化可能化 | 完了・採用（1x 86.0→79.3ms、-7.8%。[結果メモ](archive/2027-01-01-51-backlog-dilate-small-vectorizable-results.md)） |
-| 3.0 | （未起票） | 箱 blur 水平パス改善・行内 ILP / SIMD 試作 | 候補 |
-| 1.0 | （未起票） | scratch pool（プレーン再利用）の安全な設計評価（unsafe 対効果） | 候補 |
+
+### 次ラウンド（2027-01-03 Checking Team レビュー残課題と性能候補）
+
+[2027-01-02 レビュー結果](../plans/2027-01-02-1908-review-classical-perf-round3.md) の Low 残課題と、[性能改善技術調査](../docs/research/2027-01-02-performance-techniques-survey.md) の未解決候補から起票。相対 RICE（R=影響範囲 1-5, I=1-3, C=0-1, E=SP）順。
+
+| RICE | ファイル | 概要 | 種別 | E |
+|---:|---|---|---|---:|
+| 7.2 | [2027-01-03-56-backlog-golden-parity-matrix.md](2027-01-03-56-backlog-golden-parity-matrix.md) | 複数フィクスチャの golden SHA-256 パリティ回帰テスト | backlog | 1 |
+| 5.4 | [2027-01-03-57-backlog-binary-plane-invariant.md](2027-01-03-57-backlog-binary-plane-invariant.md) | 二値プレーン不変条件の実行時検証と契約明文化 | backlog | 1 |
+| 2.4 | [2027-01-03-58-backlog-fullres-bilinear-hoist.md](2027-01-03-58-backlog-fullres-bilinear-hoist.md) | `analysis.fullres.pass` の BilinearMap サンプリング最適化 | backlog | 1 |
+| 2.1 | [2027-01-03-59-backlog-whiten-snap-pointwise.md](2027-01-03-59-backlog-whiten-snap-pointwise.md) | `whiten` / `snap` 点演算パスの個別最適化 | backlog | 2 |
+| 2.0 | [2027-01-03-60-backlog-box-blur-horizontal-simd-spike.md](2027-01-03-60-backlog-box-blur-horizontal-simd-spike.md) | 水平 box blur の 8 行 ILP / 明示 SIMD 比較スパイク | backlog | 2 |
+| 1.8 | [2027-01-03-61-backlog-ilp-combinator-dedup.md](2027-01-03-61-backlog-ilp-combinator-dedup.md) | 4 行 ILP と並列コンビネータの定型重複整理 | backlog | 1 |
+| 1.2 | [2027-01-03-62-backlog-scratch-plane-pool-spike.md](2027-01-03-62-backlog-scratch-plane-pool-spike.md) | scratch プレーン再利用（プール）の安全な設計評価 | backlog | 2 |
 
 なお、GUI 実機での体感確認（実スキャン 150dpi / 300dpi、PBI-44 の Gate 1 代替の宿題）が未実施。e2e-gui smoke タイムアウトの切り分けは 2026-12-30 に完了（[PBI-44 結果メモの追記](archive/2026-12-29-44-backlog-dilate-vertical-pass-allocation-results.md)）: 負荷下で WKWebView のメッセージ配送が非決定的に停滞する環境起因で、watchdog 300 秒化と e2e スクリプトの高負荷スキップ / 失敗時リトライで緩和済み。
 
@@ -34,6 +46,19 @@ PBI-45 のなぜなぜ分析 30x3（[アーカイブ](archive/2026-12-29-45-back
 - `hal-utokyo/Manga109-s` 承認取得後のゼロショット外部ベンチマーク実測（PBI-38 継続）
 
 ## アーカイブ履歴（`pbi/archive/`）
+
+### 性能改善ラウンド 3（2027-01-02）
+
+技術調査: [性能改善技術調査](../docs/research/2027-01-02-performance-techniques-survey.md)、実測記録: [2027-01-02 性能改善ラウンド 3](../docs/eval/2027-01-02-classical-perf-round3.md)。1x 交互 A/B 中央値（4 ラウンド、除外なし、全ラウンド改善）73.76ms -> 59.70ms（約 -19.1%）、2x 52.46ms -> 47.16ms（約 -10.1%）、1x 命令数 -14.3%、peak RSS 約 -16.6%。出力 SHA-256 は 1x/2x/800x600・threads=0/1 とも完全一致。
+
+| 順序 | PBI | 概要 | 結果メモ / 状態 |
+|---|---|---|---|
+| 1 | [PBI-53](archive/2027-01-02-53-backlog-binary-morphology-and-run-labeling.md) | 二値モルフォロジーの 64 bit ビットセット化（並列ゲート修正含む）とラン直接ラベリング | 完了・採用（[結果メモ](archive/2027-01-02-53-backlog-binary-morphology-and-run-labeling-results.md)） |
+| 2 | [PBI-54](archive/2027-01-02-54-backlog-horizontal-ilp-and-divmod-removal.md) | box blur / VHG 水平パスの 4 行 ILP、画素ループの除算・剰余除去、1x clone 削減 | 完了・採用（[結果メモ](archive/2027-01-02-54-backlog-horizontal-ilp-and-divmod-removal-results.md)） |
+| 3 | [PBI-55](archive/2027-01-02-55-backlog-fused-rgb-blur-chroma.md) | RGB blur 垂直パスと chroma 点演算の融合、ht_core f32 プレーン廃止 | 完了・採用（[結果メモ](archive/2027-01-02-55-backlog-fused-rgb-blur-chroma-results.md)） |
+
+- 不採用: whiten + blend + snap の 1 パス融合（wall 並列 +2.6% / 逐次 +7%）、classical fine_blur 垂直 + sharpen_out 融合（wall +1.8%）、小半径 dilate のリングバッファ化（有意差なし）。詳細は [PBI-55 結果メモ](archive/2027-01-02-55-backlog-fused-rgb-blur-chroma-results.md)。
+- `profile` ステージ名変更: `analysis.blurred_rgb` + `analysis.chroma_pointwise` -> `analysis.blurred_rgb_chroma`（内側に `analysis.blurred_rgb_vertical`）、`analysis.ht_core_f32` は削除（CHANGELOG Notes に記載）。
 
 ### 機能追加（2027-01-01）
 

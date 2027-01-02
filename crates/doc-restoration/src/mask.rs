@@ -46,7 +46,6 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
 
     let mut visited = vec![false; total];
     let mut large_core = vec![false; total];
-    let mut large_core_f32 = vec![0.0f32; total];
     profile_scope!("halftone.bfs", {
         let mut queue = Vec::new();
         for start in 0..total {
@@ -94,7 +93,6 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
             if queue.len() >= 500 {
                 for &idx in &queue {
                     large_core[idx] = true;
-                    large_core_f32[idx] = 1.0;
                 }
             }
         }
@@ -104,8 +102,9 @@ pub(crate) fn estimate_halftone_guard(lumas: &[f32], w: usize, h: usize) -> (Vec
         return (large_core, vec![false; total]);
     }
     let dilated_guard = profile_scope!("halftone.guard_dilate", {
-        let dilated = dilate_max_f32(&large_core_f32, w, h, 9);
-        dilated.into_iter().map(|v| v > 0.5).collect()
+        let core_u8: Vec<u8> = large_core.iter().map(|&v| u8::from(v)).collect();
+        let dilated = crate::classical::dilate_binary_u8(&core_u8, w, h, 9);
+        dilated.into_iter().map(|v| v != 0).collect()
     });
     (large_core, dilated_guard)
 }
@@ -199,28 +198,34 @@ pub(crate) fn estimate_text_mask_with_halftone(
     };
     let raw = img.as_raw();
     let seed = profile_scope!("mask.seed", {
-        let mut seed = vec![0.0f32; total];
+        // Binary {0,1} mask: written directly as u8 so the speck filter and
+        // binary dilations never round-trip through an f32 plane.
+        let mut seed = vec![0u8; total];
         // Point-wise per pixel: banding cannot change any result.
         crate::parallel::map_row_bands(&mut seed, w, |y0, band| {
-            for (i, slot) in band.iter_mut().enumerate() {
-                let idx = y0 * w + i;
-                let y = y0 + i / w;
-                let x = i % w;
+            let rows = band.len() / w;
+            for yy in 0..rows {
+                let y = y0 + yy;
+                let row = y * w;
                 let y0n = y.saturating_sub(1);
                 let y1n = (y + 1).min(h - 1);
-                let x0 = x.saturating_sub(1);
-                let x1 = (x + 1).min(w - 1);
-                let gx = lumas[y * w + x1] - lumas[y * w + x0];
-                let gy = lumas[y1n * w + x] - lumas[y0n * w + x];
-                let grad = (gx * gx + gy * gy).sqrt();
-                let contrast = bg[idx] - lumas[idx];
-                let p = idx * 3;
-                let sat = rgb_saturation([raw[p], raw[p + 1], raw[p + 2]]);
-                let is_text = contrast >= cfg.contrast_threshold
-                    && grad >= cfg.edge_threshold
-                    && sat <= cfg.chroma_threshold;
-                if is_text && !halftone_guard[idx] {
-                    *slot = 1.0;
+                let out_row = &mut band[yy * w..(yy + 1) * w];
+                for (x, slot) in out_row.iter_mut().enumerate() {
+                    let idx = row + x;
+                    let x0 = x.saturating_sub(1);
+                    let x1 = (x + 1).min(w - 1);
+                    let gx = lumas[row + x1] - lumas[row + x0];
+                    let gy = lumas[y1n * w + x] - lumas[y0n * w + x];
+                    let grad = (gx * gx + gy * gy).sqrt();
+                    let contrast = bg[idx] - lumas[idx];
+                    let p = idx * 3;
+                    let sat = rgb_saturation([raw[p], raw[p + 1], raw[p + 2]]);
+                    let is_text = contrast >= cfg.contrast_threshold
+                        && grad >= cfg.edge_threshold
+                        && sat <= cfg.chroma_threshold;
+                    if is_text && !halftone_guard[idx] {
+                        *slot = 1;
+                    }
                 }
             }
         });
@@ -234,17 +239,18 @@ pub(crate) fn estimate_text_mask_with_halftone(
     );
 
     // Keep detected stroke cores at full weight (1.0) and feather only outward.
+    // `seed` is a binary {0,1} plane, so both dilations are exact bitset ORs.
     let core = profile_scope!(
         "mask.dilate_core",
-        dilate_max_f32(&seed, w, h, cfg.dilate_radius)
+        crate::classical::dilate_binary_u8(&seed, w, h, cfg.dilate_radius)
     );
     let expanded = profile_scope!(
         "mask.dilate_feather",
-        dilate_max_f32(&core, w, h, cfg.feather_radius)
+        crate::classical::dilate_binary_u8(&core, w, h, cfg.feather_radius)
     );
     let halo = profile_scope!(
         "mask.halo_blur",
-        box_blur_f32(&expanded, w, h, cfg.feather_radius)
+        crate::classical::box_blur_binary_u8_f32(&expanded, w, h, cfg.feather_radius)
     );
 
     let mut mask = GrayImage::new(w_u32, h_u32);
@@ -264,7 +270,8 @@ pub(crate) fn estimate_text_mask_with_halftone(
                 let clamped = if halftone_core[idx] {
                     0.0
                 } else {
-                    core[idx].max(halo[idx]).clamp(0.0, 1.0)
+                    let core_v = if core[idx] != 0 { 1.0f32 } else { 0.0f32 };
+                    core_v.max(halo[idx]).clamp(0.0, 1.0)
                 };
                 sum += clamped;
                 if clamped >= 0.5 {
@@ -318,48 +325,60 @@ pub(crate) fn feather_blend(text_img: &RgbImage, bg_img: &RgbImage, mask: &GrayI
     let bg_raw = bg_img.as_raw();
     let mask_raw = mask.as_raw();
     let out_raw: &mut [u8] = &mut out;
-    crate::parallel::map_row_bands(out_raw, w as usize * 3, |y0, band| {
-        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
-            let idx = y0 * w as usize + i;
-            let alpha = if aligned_mask {
-                f32::from(mask_raw[idx]) / 255.0
-            } else {
-                // Bilinear sample of the smaller mask at the output pixel
-                // center (v0.4.0: replaces the image crate's Triangle resize;
-                // for integer 2x both reduce to the same 2-tap weights, and
-                // the per-pixel sample keeps the pass row-parallel).
-                let x = i % w as usize;
-                let y = y0 + i / w as usize;
-                let sx = ((x as f32 + 0.5) * mask_w as f32 / w as f32 - 0.5)
-                    .clamp(0.0, (mask_w - 1) as f32);
+    let blend_px = |slot: &mut [u8], idx: usize, alpha: f32| {
+        let inv = 1.0 - alpha;
+        let r = (f32::from(fg_raw[idx * 3]) * alpha + f32::from(bg_raw[idx * 3]) * inv)
+            .clamp(0.0, 255.0);
+        let g = (f32::from(fg_raw[idx * 3 + 1]) * alpha + f32::from(bg_raw[idx * 3 + 1]) * inv)
+            .clamp(0.0, 255.0);
+        let b = (f32::from(fg_raw[idx * 3 + 2]) * alpha + f32::from(bg_raw[idx * 3 + 2]) * inv)
+            .clamp(0.0, 255.0);
+        slot[0] = r.round() as u8;
+        slot[1] = g.round() as u8;
+        slot[2] = b.round() as u8;
+    };
+    let w_us = w as usize;
+    if aligned_mask {
+        crate::parallel::map_row_bands(out_raw, w_us * 3, |y0, band| {
+            for (i, slot) in band.chunks_exact_mut(3).enumerate() {
+                let idx = y0 * w_us + i;
+                blend_px(slot, idx, f32::from(mask_raw[idx]) / 255.0);
+            }
+        });
+    } else {
+        crate::parallel::map_row_bands(out_raw, w_us * 3, |y0, band| {
+            // Bilinear sample of the smaller mask at the output pixel
+            // center (v0.4.0: replaces the image crate's Triangle resize;
+            // for integer 2x both reduce to the same 2-tap weights, and
+            // the per-pixel sample keeps the pass row-parallel).
+            let rows = band.len() / (w_us * 3);
+            for yy in 0..rows {
+                let y = y0 + yy;
                 let sy = ((y as f32 + 0.5) * mask_h as f32 / h as f32 - 0.5)
                     .clamp(0.0, (mask_h - 1) as f32);
-                let x0 = sx.floor() as usize;
                 let y0m = sy.floor() as usize;
-                let x1 = (x0 + 1).min(mask_w - 1);
                 let y1 = (y0m + 1).min(mask_h - 1);
-                let fx = sx - x0 as f32;
                 let fy = sy - y0m as f32;
-                let m00 = f32::from(mask_raw[y0m * mask_w + x0]);
-                let m01 = f32::from(mask_raw[y0m * mask_w + x1]);
-                let m10 = f32::from(mask_raw[y1 * mask_w + x0]);
-                let m11 = f32::from(mask_raw[y1 * mask_w + x1]);
-                let top = m00 + (m01 - m00) * fx;
-                let bottom = m10 + (m11 - m10) * fx;
-                (top + (bottom - top) * fy) / 255.0
-            };
-            let inv = 1.0 - alpha;
-            let r = (f32::from(fg_raw[idx * 3]) * alpha + f32::from(bg_raw[idx * 3]) * inv)
-                .clamp(0.0, 255.0);
-            let g = (f32::from(fg_raw[idx * 3 + 1]) * alpha + f32::from(bg_raw[idx * 3 + 1]) * inv)
-                .clamp(0.0, 255.0);
-            let b = (f32::from(fg_raw[idx * 3 + 2]) * alpha + f32::from(bg_raw[idx * 3 + 2]) * inv)
-                .clamp(0.0, 255.0);
-            slot[0] = r.round() as u8;
-            slot[1] = g.round() as u8;
-            slot[2] = b.round() as u8;
-        }
-    });
+                for x in 0..w_us {
+                    let idx = y * w_us + x;
+                    let slot = &mut band[(yy * w_us + x) * 3..(yy * w_us + x) * 3 + 3];
+                    let sx = ((x as f32 + 0.5) * mask_w as f32 / w as f32 - 0.5)
+                        .clamp(0.0, (mask_w - 1) as f32);
+                    let x0 = sx.floor() as usize;
+                    let x1 = (x0 + 1).min(mask_w - 1);
+                    let fx = sx - x0 as f32;
+                    let m00 = f32::from(mask_raw[y0m * mask_w + x0]);
+                    let m01 = f32::from(mask_raw[y0m * mask_w + x1]);
+                    let m10 = f32::from(mask_raw[y1 * mask_w + x0]);
+                    let m11 = f32::from(mask_raw[y1 * mask_w + x1]);
+                    let top = m00 + (m01 - m00) * fx;
+                    let bottom = m10 + (m11 - m10) * fx;
+                    let alpha = (top + (bottom - top) * fy) / 255.0;
+                    blend_px(slot, idx, alpha);
+                }
+            }
+        });
+    }
     out
 }
 

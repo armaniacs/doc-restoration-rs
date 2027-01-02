@@ -8,7 +8,9 @@
 use image::RgbImage;
 
 use crate::classical::{
-    blurred_rgb_planes, box_blur_f32, dilate_max_f32, estimate_paper_bg_f32, rgb_luma,
+    box_blur_binary_u8_f32, box_blur_f32, box_blur_horizontal_f32, box_blur_vertical_band,
+    dilate_binary_u8, dilate_max_f32, estimate_paper_bg_f32, rgb_luma, unpack_rgb_planes,
+    BOX_BLUR_BAND_ROWS,
 };
 use crate::interp::BilinearMap;
 #[allow(unused_imports)]
@@ -29,6 +31,70 @@ fn smoothstep(x: f32, edge0: f32, edge1: f32) -> f32 {
     let span = (edge1 - edge0).max(1e-6);
     let t = ((x - edge0) / span).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Computes the box-blurred RGB planes' chroma and color-protection planes in
+/// one fused vertical pass: the three horizontal blur results feed a shared
+/// sliding window and the chroma formulas, so the full-resolution blurred RGB
+/// planes are never materialized. Every per-channel operation matches
+/// `blurred_rgb_planes` + the pointwise chroma map bit-for-bit.
+fn blurred_rgb_chroma_planes(img: &RgbImage, radius: usize) -> (Vec<f32>, Vec<f32>) {
+    let (w_u32, h_u32) = img.dimensions();
+    let (w, h) = (w_u32 as usize, h_u32 as usize);
+    let total = w * h;
+    if w == 0 || h == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let (r, g, b) = unpack_rgb_planes(img);
+    // Release each source plane as soon as its horizontal pass finishes so the
+    // peak stays at four live planes instead of six.
+    let hr = box_blur_horizontal_f32(&r, w, h, radius);
+    drop(r);
+    let hg = box_blur_horizontal_f32(&g, w, h, radius);
+    drop(g);
+    let hb = box_blur_horizontal_f32(&b, w, h, radius);
+    drop(b);
+
+    let mut chroma = vec![0.0f32; total];
+    let mut p_color = vec![0.0f32; total];
+    profile_scope!("analysis.blurred_rgb_vertical", {
+        crate::parallel::for_row_bands_fixed2(
+            &mut chroma,
+            &mut p_color,
+            w,
+            BOX_BLUR_BAND_ROWS,
+            |y0, band_c, band_p| {
+                let y1 = y0 + band_c.len() / w;
+                // Shared band-local vertical sliding window (same seed/slide
+                // order as `box_blur_vertical_f32`).
+                box_blur_vertical_band(
+                    [hr.as_slice(), hg.as_slice(), hb.as_slice()],
+                    w,
+                    h,
+                    radius,
+                    y0,
+                    y1,
+                    |y, sums, cnt| {
+                        let off = (y - y0) * w;
+                        let (sr, sg, sb) = (&sums[0], &sums[1], &sums[2]);
+                        for x in 0..w {
+                            let mr = sr[x] / cnt;
+                            let mg = sg[x] / cnt;
+                            let mb = sb[x] / cnt;
+                            let max_c = mr.max(mg).max(mb);
+                            let min_c = mr.min(mg).min(mb);
+                            let ch_val = max_c - min_c;
+                            let sat = ch_val / max_c.max(0.01);
+                            band_c[off + x] = ch_val;
+                            band_p[off + x] =
+                                smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
+                        }
+                    },
+                );
+            },
+        );
+    });
+    (chroma, p_color)
 }
 
 fn erode_min_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
@@ -345,48 +411,23 @@ pub(crate) fn analyze_paper_and_protection(
         }
     };
 
-    let (mr, mg, mb) = profile_scope!("analysis.blurred_rgb", blurred_rgb_planes(img, 2));
-    let mut chroma_1x = vec![0.0f32; total];
-    let mut p_color_raw = vec![0.0f32; total];
-    // Point-wise per pixel: banding cannot change any result.
-    profile_scope!("analysis.chroma_pointwise", {
-        crate::parallel::map_row_bands2(
-            &mut chroma_1x,
-            &mut p_color_raw,
-            w,
-            |y0, band_c, band_p| {
-                for i in 0..band_c.len() {
-                    let idx = y0 * w + i;
-                    let max_c = mr[idx].max(mg[idx]).max(mb[idx]);
-                    let min_c = mr[idx].min(mg[idx]).min(mb[idx]);
-                    let ch_val = max_c - min_c;
-                    let sat = ch_val / max_c.max(0.01);
-                    band_c[i] = ch_val;
-                    band_p[i] = smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
-                }
-            },
-        );
-    });
+    let (chroma_1x, p_color_raw) = profile_scope!(
+        "analysis.blurred_rgb_chroma",
+        blurred_rgb_chroma_planes(img, 2)
+    );
     let p_color_dil = profile_scope!(
         "analysis.p_color_dilate",
         dilate_max_f32(&p_color_raw, w, h, 1)
     );
     let p_color_blur = profile_scope!("analysis.p_color_blur", box_blur_f32(&p_color_dil, w, h, 1));
 
-    let ht_core: Vec<f32> = profile_scope!("analysis.ht_core_f32", {
-        let mut core_f32 = vec![0.0f32; total];
-        // Point-wise per pixel: banding cannot change any result.
-        crate::parallel::map_row_bands(&mut core_f32, w, |y0, band| {
-            for (i, slot) in band.iter_mut().enumerate() {
-                *slot = if halftone_guard[y0 * w + i] { 1.0 } else { 0.0 };
-            }
-        });
-        core_f32
-    });
     let ht_halo = profile_scope!("analysis.ht_halo", {
-        if ht_core.iter().any(|&v| v > 0.0) {
-            let exp = dilate_max_f32(&ht_core, w, h, 1);
-            box_blur_f32(&exp, w, h, 2)
+        if halftone_guard.iter().any(|&v| v) {
+            // The guard plane is binary, so dilation r1 is an exact bitset OR;
+            // blur the resulting {0,1} plane and keep it as f32 for the combine.
+            let guard_u8: Vec<u8> = halftone_guard.iter().map(|&v| u8::from(v)).collect();
+            let exp = dilate_binary_u8(&guard_u8, w, h, 1);
+            box_blur_binary_u8_f32(&exp, w, h, 2)
         } else {
             vec![0.0; total]
         }
@@ -514,17 +555,21 @@ pub(crate) fn analyze_paper_and_protection(
             &mut protect,
             w,
             |y0, band_s, band_p| {
-                for (i, s_slot) in band_s.iter_mut().enumerate() {
-                    let idx = y0 * w + i;
-                    let x = i % w;
-                    let y = y0 + i / w;
-                    let (surface, p_box) =
-                        fullres_map.sample2(&paper_surface_c, &shaded_c, cw, x, y);
-                    *s_slot = surface;
-                    let p_col = p_color_dil[idx].max(p_color_blur[idx]);
-                    let p_ht = ht_core[idx].max(ht_halo[idx]);
-                    let combined = p_col.max(p_ht).max(p_box).clamp(0.0, 1.0);
-                    band_p[i] = if combined >= 0.99 { 1.0 } else { combined };
+                let rows = band_s.len() / w;
+                for yy in 0..rows {
+                    let y = y0 + yy;
+                    let row = yy * w;
+                    for x in 0..w {
+                        let idx = y * w + x;
+                        let (surface, p_box) =
+                            fullres_map.sample2(&paper_surface_c, &shaded_c, cw, x, y);
+                        band_s[row + x] = surface;
+                        let p_col = p_color_dil[idx].max(p_color_blur[idx]);
+                        let ht_core_v = if halftone_guard[idx] { 1.0f32 } else { 0.0f32 };
+                        let p_ht = ht_core_v.max(ht_halo[idx]);
+                        let combined = p_col.max(p_ht).max(p_box).clamp(0.0, 1.0);
+                        band_p[row + x] = if combined >= 0.99 { 1.0 } else { combined };
+                    }
                 }
             },
         );
@@ -573,46 +618,47 @@ pub(crate) fn whiten_paper_background(
     let out_raw: &mut [u8] = &mut out;
     profile_scope!("whiten.pass", {
         crate::parallel::map_row_bands(out_raw, ow * 3, |y0, band| {
-            for (i, slot) in band.chunks_exact_mut(3).enumerate() {
-                let idx = y0 * ow + i;
-                let p0 = src[idx * 3];
-                let p1 = src[idx * 3 + 1];
-                let p2 = src[idx * 3 + 2];
-                let (prot, p) = match map.as_ref() {
-                    Some(map) => {
-                        let ox = i % ow;
-                        let oy = y0 + i / ow;
-                        map.sample2(
+            let rows = band.len() / (ow * 3);
+            for yy in 0..rows {
+                let oy = y0 + yy;
+                for x in 0..ow {
+                    let idx = oy * ow + x;
+                    let slot = &mut band[(yy * ow + x) * 3..(yy * ow + x) * 3 + 3];
+                    let p0 = src[idx * 3];
+                    let p1 = src[idx * 3 + 1];
+                    let p2 = src[idx * 3 + 2];
+                    let (prot, p) = match map.as_ref() {
+                        Some(map) => map.sample2(
                             &analysis.protect,
                             &analysis.paper_surface,
                             analysis.width,
-                            ox,
+                            x,
                             oy,
-                        )
+                        ),
+                        None => (analysis.protect[idx], analysis.paper_surface[idx]),
+                    };
+                    let allow = 1.0 - prot;
+                    if allow <= 0.001 {
+                        slot[0] = p0;
+                        slot[1] = p1;
+                        slot[2] = p2;
+                        continue;
                     }
-                    None => (analysis.protect[idx], analysis.paper_surface[idx]),
-                };
-                let allow = 1.0 - prot;
-                if allow <= 0.001 {
-                    slot[0] = p0;
-                    slot[1] = p1;
-                    slot[2] = p2;
-                    continue;
-                }
-                let p = p.max(0.25);
-                let l = rgb_luma([p0, p1, p2]);
-                let rel = (l / p).clamp(0.0, 1.2);
-                let w_white = smoothstep(rel, low_edge, white_point);
-                let eff_white = allow * w_white;
-                let eff_norm = allow * (1.0 - w_white);
+                    let p = p.max(0.25);
+                    let l = rgb_luma([p0, p1, p2]);
+                    let rel = (l / p).clamp(0.0, 1.2);
+                    let w_white = smoothstep(rel, low_edge, white_point);
+                    let eff_white = allow * w_white;
+                    let eff_norm = allow * (1.0 - w_white);
 
-                let inv_p = 1.0 / p;
-                let orig = [f32::from(p0), f32::from(p1), f32::from(p2)];
-                for (s, &o) in slot.iter_mut().zip(orig.iter()) {
-                    let norm = (o * inv_p).clamp(0.0, 255.0);
-                    let lifted = o * (1.0 - eff_norm) + norm * eff_norm;
-                    let final_v = lifted * (1.0 - eff_white) + 255.0 * eff_white;
-                    *s = final_v.round().clamp(0.0, 255.0) as u8;
+                    let inv_p = 1.0 / p;
+                    let orig = [f32::from(p0), f32::from(p1), f32::from(p2)];
+                    for (s, &o) in slot.iter_mut().zip(orig.iter()) {
+                        let norm = (o * inv_p).clamp(0.0, 255.0);
+                        let lifted = o * (1.0 - eff_norm) + norm * eff_norm;
+                        let final_v = lifted * (1.0 - eff_white) + 255.0 * eff_white;
+                        *s = final_v.round().clamp(0.0, 255.0) as u8;
+                    }
                 }
             }
         });
@@ -642,40 +688,41 @@ pub(crate) fn snap_near_white_paper(
     let img_raw: &mut [u8] = img;
     profile_scope!("snap.pass", {
         crate::parallel::map_row_bands(img_raw, ow * 3, |y0, band| {
-            for (i, slot) in band.chunks_exact_mut(3).enumerate() {
-                let idx = y0 * ow + i;
-                let prot = match map.as_ref() {
-                    Some(map) => {
-                        let ox = i % ow;
-                        let oy = y0 + i / ow;
-                        map.sample(&analysis.protect, analysis.width, ox, oy)
+            let rows = band.len() / (ow * 3);
+            for yy in 0..rows {
+                let oy = y0 + yy;
+                for x in 0..ow {
+                    let idx = oy * ow + x;
+                    let slot = &mut band[(yy * ow + x) * 3..(yy * ow + x) * 3 + 3];
+                    let prot = match map.as_ref() {
+                        Some(map) => map.sample(&analysis.protect, analysis.width, x, oy),
+                        None => analysis.protect[idx],
+                    };
+                    let allow = 1.0 - prot;
+                    if allow <= 0.001 {
+                        continue;
                     }
-                    None => analysis.protect[idx],
-                };
-                let allow = 1.0 - prot;
-                if allow <= 0.001 {
-                    continue;
+                    let (p0, p1, p2) = (slot[0], slot[1], slot[2]);
+                    let max_c = p0.max(p1).max(p2);
+                    let min_c = p0.min(p1).min(p2);
+                    if f32::from(max_c - min_c) / 255.0 > 0.06 {
+                        continue;
+                    }
+                    let l = rgb_luma([p0, p1, p2]);
+                    if l < 0.86 {
+                        continue;
+                    }
+                    let t = smoothstep(l, 0.86, 0.93) * allow;
+                    slot[0] = (f32::from(p0) * (1.0 - t) + 255.0 * t)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    slot[1] = (f32::from(p1) * (1.0 - t) + 255.0 * t)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                    slot[2] = (f32::from(p2) * (1.0 - t) + 255.0 * t)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                 }
-                let (p0, p1, p2) = (slot[0], slot[1], slot[2]);
-                let max_c = p0.max(p1).max(p2);
-                let min_c = p0.min(p1).min(p2);
-                if f32::from(max_c - min_c) / 255.0 > 0.06 {
-                    continue;
-                }
-                let l = rgb_luma([p0, p1, p2]);
-                if l < 0.86 {
-                    continue;
-                }
-                let t = smoothstep(l, 0.86, 0.93) * allow;
-                slot[0] = (f32::from(p0) * (1.0 - t) + 255.0 * t)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
-                slot[1] = (f32::from(p1) * (1.0 - t) + 255.0 * t)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
-                slot[2] = (f32::from(p2) * (1.0 - t) + 255.0 * t)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
             }
         });
     });
@@ -694,6 +741,94 @@ mod tests {
         let analysis = analyze_paper_and_protection(img, &lumas, &guard, None);
         let out = whiten_paper_background(img, &analysis, ScaleMode::X1);
         (out, analysis)
+    }
+
+    #[test]
+    fn blurred_rgb_chroma_planes_matches_separate_stages_bits() {
+        let (w, h) = (37u32, 23u32);
+        let mut img = RgbImage::new(w, h);
+        let mut seed = 7u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let r = (seed >> 24) as u8;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let g = (seed >> 24) as u8;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let b = (seed >> 24) as u8;
+                img.put_pixel(x, y, Rgb([r, g, b]));
+            }
+        }
+        let (chroma, p_color) = blurred_rgb_chroma_planes(&img, 2);
+        let (mr, mg, mb) = crate::classical::blurred_rgb_planes(&img, 2);
+        for i in 0..(w * h) as usize {
+            let max_c = mr[i].max(mg[i]).max(mb[i]);
+            let min_c = mr[i].min(mg[i]).min(mb[i]);
+            let ch_val = max_c - min_c;
+            let sat = ch_val / max_c.max(0.01);
+            let p = smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
+            assert_eq!(chroma[i].to_bits(), ch_val.to_bits(), "chroma i={i}");
+            assert_eq!(p_color[i].to_bits(), p.to_bits(), "p_color i={i}");
+        }
+    }
+
+    #[test]
+    fn blurred_rgb_chroma_planes_matches_separate_stages_across_bands_and_threads() {
+        // 131x513 = 67,203 elements clears MIN_PAR_ELEMENTS (65,536) and spans
+        // three BOX_BLUR_BAND_ROWS (256) bands with a 1-row final band.
+        let (w, h) = (131u32, 513u32);
+        assert!((w * h) as usize >= 1 << 16 && h as usize > BOX_BLUR_BAND_ROWS);
+        let mut img = RgbImage::new(w, h);
+        let mut seed = 17u32;
+        for y in 0..h {
+            for x in 0..w {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let r = (seed >> 24) as u8;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let g = (seed >> 24) as u8;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let b = (seed >> 24) as u8;
+                img.put_pixel(x, y, Rgb([r, g, b]));
+            }
+        }
+        // Reference separation must run without the row-parallel guard.
+        let (mr, mg, mb) = crate::classical::blurred_rgb_planes(&img, 2);
+        let mut want_chroma = vec![0.0f32; (w * h) as usize];
+        let mut want_p = vec![0.0f32; (w * h) as usize];
+        for i in 0..(w * h) as usize {
+            let max_c = mr[i].max(mg[i]).max(mb[i]);
+            let min_c = mr[i].min(mg[i]).min(mb[i]);
+            let ch_val = max_c - min_c;
+            let sat = ch_val / max_c.max(0.01);
+            want_chroma[i] = ch_val;
+            want_p[i] = smoothstep(ch_val, 0.045, 0.095).max(smoothstep(sat, 0.09, 0.16));
+        }
+        for parallel in [false, true] {
+            let (chroma, p_color) = {
+                let _guard = if parallel {
+                    Some(crate::parallel::RowParallelGuard::enable())
+                } else {
+                    None
+                };
+                blurred_rgb_chroma_planes(&img, 2)
+            };
+            for i in 0..(w * h) as usize {
+                assert_eq!(
+                    chroma[i].to_bits(),
+                    want_chroma[i].to_bits(),
+                    "chroma parallel={parallel} i={i}"
+                );
+                assert_eq!(
+                    p_color[i].to_bits(),
+                    want_p[i].to_bits(),
+                    "p_color parallel={parallel} i={i}"
+                );
+            }
+        }
+        // Zero-dimension guards must not panic.
+        let empty = RgbImage::new(0, 0);
+        let (c, p) = blurred_rgb_chroma_planes(&empty, 2);
+        assert!(c.is_empty() && p.is_empty());
     }
 
     #[test]

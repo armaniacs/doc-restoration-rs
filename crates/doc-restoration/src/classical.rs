@@ -176,8 +176,8 @@ struct ComponentLabeling {
     comp_size: Vec<u32>,
     /// Per run: its component's representative run (fully compressed).
     root_of_run: Vec<u32>,
-    /// Per pixel: the index of its run in `runs` (0 for unset pixels).
-    gid_of_pixel: Vec<u32>,
+    /// Horizontal foreground runs in global scan order (row, then x).
+    runs: Vec<RunSpan>,
 }
 
 const LABEL_BAND_ROWS: usize = 256;
@@ -308,124 +308,65 @@ fn label_components_union_find(mask: &[u8], width: usize, height: usize) -> Comp
         .map(|i| uf_find(&mut parent, i) as u32)
         .collect();
 
-    // Per-pixel run index: re-derive runs per band in the same scan order as
-    // phase 1 so ids line up (bands write disjoint row ranges).
-    let mut gid_of_pixel = vec![0u32; total];
-    crate::parallel::for_row_bands_fixed(&mut gid_of_pixel, width, LABEL_BAND_ROWS, |y0, band| {
-        let rows = band.len() / width;
-        let base = offsets[y0 / LABEL_BAND_ROWS];
-        let mut local = 0u32;
-        for y in y0..y0 + rows {
-            let row = y * width;
-            let band_row = (y - y0) * width;
-            let mut x = 0usize;
-            while x < width {
-                if mask[row + x] == 0 {
-                    x += 1;
-                    continue;
-                }
-                let x0 = x;
-                while x < width && mask[row + x] != 0 {
-                    x += 1;
-                }
-                let gid = base + local;
-                for slot in &mut band[band_row + x0..band_row + x] {
-                    *slot = gid;
-                }
-                local += 1;
-            }
-        }
-    });
-
     ComponentLabeling {
         comp_size,
         root_of_run,
-        gid_of_pixel,
+        runs: runs_all,
     }
 }
 
+/// Labels connected components of a binary mask, returning `(major_mask, small)`.
+///
+/// `major_mask` is a `{0,1}` `u8` plane (components larger than `max_area`),
+/// consumed only by binary dilation. `small` components are grouped in
+/// first-pixel scan order with their pixels in scan order; both are pure
+/// functions of the mask. Iterating runs directly avoids materializing a
+/// per-pixel run-id plane.
 fn label_components(
     mask: &[u8],
     width: usize,
     height: usize,
     max_area: usize,
-) -> (Vec<f32>, Vec<SmallComponent>) {
+) -> (Vec<u8>, Vec<SmallComponent>) {
     let total = width * height;
     if total == 0 {
         return (Vec::new(), Vec::new());
     }
     let labeling = label_components_union_find(mask, width, height);
 
-    let mut major_mask = vec![0.0f32; total];
-    crate::parallel::map_row_bands(&mut major_mask, width, |y0, band| {
-        for (i, slot) in band.iter_mut().enumerate() {
-            let idx = y0 * width + i;
-            if mask[idx] != 0 {
-                let gid = labeling.gid_of_pixel[idx] as usize;
-                let root = labeling.root_of_run[gid] as usize;
-                if labeling.comp_size[root] > max_area as u32 {
-                    *slot = 1.0;
-                }
-            }
-        }
-    });
-
-    // Small components, grouped in first-pixel scan order. Each band collects
-    // (root, idx) pairs for its own rows, so per-band vecs concatenate into a
-    // globally scan-ordered stream.
-    let entries: Vec<(u32, u32)> = {
-        let mut parts: Vec<Vec<(u32, u32)>> =
-            crate::parallel::map_bands_collect(height, total, LABEL_BAND_ROWS, |y0, y1| {
-                let mut out: Vec<(u32, u32)> = Vec::new();
-                for y in y0..y1 {
-                    let row = y * width;
-                    for x in 0..width {
-                        let idx = row + x;
-                        if mask[idx] == 0 {
-                            continue;
-                        }
-                        let gid = labeling.gid_of_pixel[idx] as usize;
-                        let root = labeling.root_of_run[gid];
-                        if labeling.comp_size[root as usize] <= max_area as u32 {
-                            out.push((root, idx as u32));
-                        }
-                    }
-                }
-                out
-            });
-        let mut all = Vec::new();
-        for part in parts.drain(..) {
-            all.extend(part);
-        }
-        all
-    };
-
+    let mut major_mask = vec![0u8; total];
     let mut small: Vec<SmallComponent> = Vec::new();
     let mut slot_of_root: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
-    for &(root, idx) in &entries {
-        let idx = idx as usize;
-        let slot = match slot_of_root.get(&root) {
-            Some(&s) => s,
-            None => {
-                small.push(SmallComponent {
-                    pixels: Vec::new(),
-                    min_x: usize::MAX,
-                    max_x: 0,
-                    min_y: usize::MAX,
-                    max_y: 0,
-                });
-                slot_of_root.insert(root, small.len() - 1);
-                small.len() - 1
-            }
-        };
-        let comp = &mut small[slot];
-        comp.pixels.push(idx);
-        let x = idx % width;
-        let y = idx / width;
-        comp.min_x = comp.min_x.min(x);
-        comp.max_x = comp.max_x.max(x);
-        comp.min_y = comp.min_y.min(y);
-        comp.max_y = comp.max_y.max(y);
+    for (run_idx, r) in labeling.runs.iter().enumerate() {
+        let root = labeling.root_of_run[run_idx];
+        let row = r.y as usize * width;
+        let x0 = r.x0 as usize;
+        let x1 = r.x1 as usize;
+        if labeling.comp_size[root as usize] > max_area as u32 {
+            major_mask[row + x0..=row + x1].fill(1);
+        } else {
+            let slot = match slot_of_root.get(&root) {
+                Some(&s) => s,
+                None => {
+                    small.push(SmallComponent {
+                        pixels: Vec::new(),
+                        min_x: usize::MAX,
+                        max_x: 0,
+                        min_y: usize::MAX,
+                        max_y: 0,
+                    });
+                    slot_of_root.insert(root, small.len() - 1);
+                    small.len() - 1
+                }
+            };
+            let comp = &mut small[slot];
+            comp.pixels.extend(row + x0..=row + x1);
+            let y = r.y as usize;
+            comp.min_x = comp.min_x.min(x0);
+            comp.max_x = comp.max_x.max(x1);
+            comp.min_y = comp.min_y.min(y);
+            comp.max_y = comp.max_y.max(y);
+        }
     }
 
     (major_mask, small)
@@ -511,7 +452,7 @@ pub(crate) fn despeckle_isolated_paper_specks_with_planes(
 
     let near_major = profile_scope!(
         "despeckle.dilate_r10",
-        dilate_max_f32(&major_mask, w, h, 10)
+        dilate_binary_u8(&major_mask, w, h, 10)
     );
     let max_dim = (max_area as f32).sqrt().ceil() as usize + 3;
 
@@ -527,7 +468,7 @@ pub(crate) fn despeckle_isolated_paper_specks_with_planes(
             return None;
         }
         // Protect punctuation, dakuten, decimal points, and thin ruby near major ink.
-        if area >= 3 && comp.pixels.iter().any(|&idx| near_major[idx] > 0.0) {
+        if area >= 3 && comp.pixels.iter().any(|&idx| near_major[idx] != 0) {
             return None;
         }
         let gw = bbox_w + 2;
@@ -616,40 +557,69 @@ pub(crate) fn despeckle_isolated_paper_specks_with_planes(
     }
 }
 
-/// Filters isolated tiny components from a binary `f32` mask when no major component lies nearby.
+/// Filters isolated tiny components from a binary `{0,1}` `u8` mask when no
+/// major component lies nearby. Non-zero bytes are treated as foreground.
 pub(crate) fn filter_isolated_binary_specks(
-    binary: &[f32],
+    binary: &[u8],
     width: usize,
     height: usize,
     max_area: usize,
     protect_radius: usize,
-) -> Vec<f32> {
+) -> Vec<u8> {
     if max_area == 0 || width == 0 || height == 0 {
         return binary.to_vec();
     }
-    let mask: Vec<u8> = binary.iter().map(|&v| u8::from(v > 0.0)).collect();
     let (major_mask, small) = profile_scope!(
         "specks.label",
-        label_components(&mask, width, height, max_area)
+        label_components(binary, width, height, max_area)
     );
     if small.is_empty() {
         return binary.to_vec();
     }
     let near_major = profile_scope!(
         "specks.dilate_r10",
-        dilate_max_f32(&major_mask, width, height, protect_radius)
+        dilate_binary_u8(&major_mask, width, height, protect_radius)
     );
     let mut out = binary.to_vec();
     profile_scope!("specks.apply", {
         for comp in &small {
-            if comp.pixels.iter().all(|&idx| near_major[idx] == 0.0) {
+            if comp.pixels.iter().all(|&idx| near_major[idx] == 0) {
                 for &idx in &comp.pixels {
-                    out[idx] = 0.0;
+                    out[idx] = 0;
                 }
             }
         }
     });
     out
+}
+
+/// Unpacks an RGB image into three normalized `0.0..=1.0` f32 planes in one
+/// pass over the interleaved bytes. Shared by the separate and fused RGB blur
+/// paths so their normalization and scan order cannot diverge.
+pub(crate) fn unpack_rgb_planes(img: &RgbImage) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let total = w * h;
+    let mut r = vec![0.0f32; total];
+    let mut g = vec![0.0f32; total];
+    let mut b = vec![0.0f32; total];
+    if w == 0 || h == 0 {
+        return (r, g, b);
+    }
+    let raw = img.as_raw();
+    crate::parallel::map_row_bands3(&mut r, &mut g, &mut b, w, |y0, br, bg, bb| {
+        let rows = br.len() / w;
+        for yy in 0..rows {
+            let row = (y0 + yy) * w;
+            let out = yy * w;
+            for x in 0..w {
+                let p = (row + x) * 3;
+                br[out + x] = f32::from(raw[p]) / 255.0;
+                bg[out + x] = f32::from(raw[p + 1]) / 255.0;
+                bb[out + x] = f32::from(raw[p + 2]) / 255.0;
+            }
+        }
+    });
+    (r, g, b)
 }
 
 /// Box-blurs the R, G, and B channels of `img` into normalized `0.0..=1.0` planes.
@@ -661,17 +631,7 @@ pub(crate) fn filter_isolated_binary_specks(
 /// unpack-then-blur shape.
 pub(crate) fn blurred_rgb_planes(img: &RgbImage, radius: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let raw = img.as_raw();
-    let unpack = |channel: usize| {
-        let mut plane = vec![0.0f32; w * h];
-        crate::parallel::map_row_bands(&mut plane, w, |y0, band| {
-            for (i, slot) in band.iter_mut().enumerate() {
-                *slot = f32::from(raw[(y0 * w + i) * 3 + channel]) / 255.0;
-            }
-        });
-        plane
-    };
-    let (r, g, b) = (unpack(0), unpack(1), unpack(2));
+    let (r, g, b) = unpack_rgb_planes(img);
     (
         box_blur_f32(&r, w, h, radius),
         box_blur_f32(&g, w, h, radius),
@@ -679,16 +639,54 @@ pub(crate) fn blurred_rgb_planes(img: &RgbImage, radius: usize) -> (Vec<f32>, Ve
     )
 }
 
-/// Separable box blur over a single-channel `f32` plane stored in row-major order.
-pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+/// Fixed vertical band height shared by every separable box-blur pass. The
+/// band-local re-seeding makes outputs depend on these band boundaries, so all
+/// blur callers (including fused variants) must use the same constant.
+pub(crate) const BOX_BLUR_BAND_ROWS: usize = 256;
+
+/// Horizontal pass of the separable box blur (row-parallel, bit-exact).
+///
+/// Degenerate inputs (`radius == 0`, zero width or height) return `src`
+/// unchanged, matching `box_blur_f32` and `box_blur_binary_u8_f32`.
+pub(crate) fn box_blur_horizontal_f32(
+    src: &[f32],
+    width: usize,
+    height: usize,
+    radius: usize,
+) -> Vec<f32> {
     if radius == 0 || width == 0 || height == 0 {
         return src.to_vec();
     }
-    debug_assert_eq!(
-        src.len(),
-        width * height,
-        "plane length must match width * height"
-    );
+    box_blur_horizontal_impl(src, width, height, radius, |v| v)
+}
+
+/// Separable box blur of a binary `{0,1}` `u8` plane, returning `f32`. Reads the
+/// compact byte plane directly into the prefix sums instead of converting it to
+/// an intermediate `f32` plane first; the arithmetic matches blurring the
+/// equivalent `f32` plane bit-for-bit.
+pub(crate) fn box_blur_binary_u8_f32(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+) -> Vec<f32> {
+    if radius == 0 || width == 0 || height == 0 {
+        return src.iter().map(|&v| f32::from(v)).collect();
+    }
+    debug_assert_eq!(src.len(), width * height);
+    let horiz = box_blur_horizontal_impl(src, width, height, radius, f32::from);
+    box_blur_vertical_f32(&horiz, width, height, radius)
+}
+
+fn box_blur_horizontal_impl<T: Copy + Sync>(
+    src: &[T],
+    width: usize,
+    height: usize,
+    radius: usize,
+    to_f32: impl Fn(T) -> f32 + Sync,
+) -> Vec<f32> {
+    debug_assert!(radius > 0 && width > 0 && height > 0);
+    debug_assert_eq!(src.len(), width * height);
     // Horizontal pass: per-row prefix sums keep every access row-contiguous.
     // Window sizes only vary near the borders, so a per-column reciprocal turns
     // the per-pixel division into a multiply.
@@ -704,76 +702,182 @@ pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usi
     // pass parallelizes with bit-identical results.
     profile_scope!("box_blur.horiz", {
         crate::parallel::map_row_bands(&mut horiz, width, |y0, band| {
-            let mut prefix = vec![0.0f32; width + 1];
             let rows = band.len() / width;
-            for y in y0..y0 + rows {
-                let row = &src[y * width..(y + 1) * width];
-                prefix[0] = 0.0;
-                for (x, &v) in row.iter().enumerate() {
-                    prefix[x + 1] = prefix[x] + v;
-                }
-                let out_row = &mut band[(y - y0) * width..(y - y0 + 1) * width];
-                for (x, slot) in out_row.iter_mut().enumerate() {
-                    let lo = x.saturating_sub(radius);
-                    let hi = (x + radius + 1).min(width);
-                    *slot = (prefix[hi] - prefix[lo]) * inv_width[x];
+            let inv_full = 1.0f32 / (2 * radius + 1) as f32;
+            // The prefix accumulation is a serial FP dependency chain per row.
+            // Interleaving four independent rows hides the add latency while
+            // keeping each row's exact summation order, so the result stays
+            // bit-identical to the single-row loop.
+            let left_end = radius.min(width);
+            let right_start = width.saturating_sub(radius).max(left_end);
+            let mut prefixes = vec![0.0f32; 4 * (width + 1)];
+            let mut y_off = 0usize;
+            while y_off < rows {
+                if y_off + 4 <= rows {
+                    let base = (y0 + y_off) * width;
+                    let (s0, rest) = src[base..].split_at(width);
+                    let (s1, rest) = rest.split_at(width);
+                    let (s2, rest) = rest.split_at(width);
+                    let s3 = &rest[..width];
+                    let (p0, rest) = prefixes.split_at_mut(width + 1);
+                    let (p1, rest) = rest.split_at_mut(width + 1);
+                    let (p2, rest) = rest.split_at_mut(width + 1);
+                    let p3 = &mut rest[..width + 1];
+                    p0[0] = 0.0;
+                    p1[0] = 0.0;
+                    p2[0] = 0.0;
+                    p3[0] = 0.0;
+                    for x in 0..width {
+                        p0[x + 1] = p0[x] + to_f32(s0[x]);
+                        p1[x + 1] = p1[x] + to_f32(s1[x]);
+                        p2[x + 1] = p2[x] + to_f32(s2[x]);
+                        p3[x + 1] = p3[x] + to_f32(s3[x]);
+                    }
+                    let (o0, rest) = band[y_off * width..].split_at_mut(width);
+                    let (o1, rest) = rest.split_at_mut(width);
+                    let (o2, rest) = rest.split_at_mut(width);
+                    let (o3, _) = rest.split_at_mut(width);
+                    let groups: [(&[f32], &mut [f32]); 4] =
+                        [(p0, o0), (p1, o1), (p2, o2), (p3, o3)];
+                    for (prefix, out_row) in groups {
+                        for x in 0..left_end {
+                            let hi = (x + radius + 1).min(width);
+                            out_row[x] = (prefix[hi] - prefix[0]) * inv_width[x];
+                        }
+                        for x in left_end..right_start {
+                            out_row[x] = (prefix[x + radius + 1] - prefix[x - radius]) * inv_full;
+                        }
+                        for x in right_start..width {
+                            let lo = x.saturating_sub(radius);
+                            out_row[x] = (prefix[width] - prefix[lo]) * inv_width[x];
+                        }
+                    }
+                    y_off += 4;
+                } else {
+                    let y = y0 + y_off;
+                    let prefix = &mut prefixes[..width + 1];
+                    let row = &src[y * width..(y + 1) * width];
+                    prefix[0] = 0.0;
+                    for (x, v) in row.iter().enumerate() {
+                        prefix[x + 1] = prefix[x] + to_f32(*v);
+                    }
+                    let out_row = &mut band[y_off * width..(y_off + 1) * width];
+                    for x in 0..width {
+                        let lo = x.saturating_sub(radius);
+                        let hi = (x + radius + 1).min(width);
+                        out_row[x] = (prefix[hi] - prefix[lo]) * inv_width[x];
+                    }
+                    y_off += 1;
                 }
             }
         });
     });
-    // Vertical pass: band-local sliding per-column sums over a FIXED 256-row
-    // grid. Each band re-seeds `col_sum` by adding its first window's rows in
-    // ascending order, then slides with O(1) row add/subtract exactly like the
-    // single-pass history used to. Every access stays contiguous in memory,
-    // and because `for_row_ranges_fixed` keeps the same band boundaries in
-    // sequential mode, parallel and sequential runs are bit-identical.
-    // (v0.4.0: band-local re-seeding replaced the one sliding history over the
-    // whole plane, so outputs differ from v0.3.x by floating-point rounding
-    // only, within the brute-force test tolerance.)
-    const VBLUR_BAND_ROWS: usize = 256;
+    horiz
+}
+
+/// Separable box blur over a single-channel `f32` plane stored in row-major order.
+pub(crate) fn box_blur_f32(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    if radius == 0 || width == 0 || height == 0 {
+        return src.to_vec();
+    }
+    debug_assert_eq!(
+        src.len(),
+        width * height,
+        "plane length must match width * height"
+    );
+    let horiz = box_blur_horizontal_f32(src, width, height, radius);
+    box_blur_vertical_f32(&horiz, width, height, radius)
+}
+
+/// Runs the band-local vertical sliding-window accumulation shared by every
+/// separable box blur (`box_blur_vertical_f32` and the fused RGB/chroma pass).
+///
+/// Each band re-seeds its per-channel column sums by adding the first window's
+/// rows in ascending order, then slides with O(1) row add/subtract in the exact
+/// same order. `for_row_bands_fixed` keeps the same fixed band boundaries in
+/// sequential and parallel modes, so results stay bit-identical; callers only
+/// supply the per-row output computation via `emit(y, sums, cnt)`.
+///
+/// (v0.4.0: band-local re-seeding replaced the one sliding history over the
+/// whole plane, so outputs differ from v0.3.x by floating-point rounding only,
+/// within the brute-force test tolerance.)
+pub(crate) fn box_blur_vertical_band<const N: usize, F>(
+    horiz: [&[f32]; N],
+    width: usize,
+    height: usize,
+    radius: usize,
+    y0: usize,
+    y1: usize,
+    mut emit: F,
+) where
+    F: FnMut(usize, &[Vec<f32>; N], f32),
+{
+    for h in &horiz {
+        debug_assert_eq!(h.len(), width * height);
+    }
+    let mut sums: [Vec<f32>; N] = std::array::from_fn(|_| vec![0.0f32; width]);
+    let mut lo = y0.saturating_sub(radius);
+    let seed_end = (y0 + radius + 1).min(height);
+    for row_idx in lo..seed_end {
+        let base = row_idx * width;
+        for (sum, h) in sums.iter_mut().zip(horiz.iter()) {
+            let row = &h[base..base + width];
+            for (s, &v) in sum.iter_mut().zip(row.iter()) {
+                *s += v;
+            }
+        }
+    }
+    let mut window = seed_end - lo;
+    let mut next_add = seed_end;
+    for y in y0..y1 {
+        let new_lo = y.saturating_sub(radius);
+        let hi = (y + radius + 1).min(height);
+        while lo < new_lo {
+            let base = lo * width;
+            for (sum, h) in sums.iter_mut().zip(horiz.iter()) {
+                let row = &h[base..base + width];
+                for (s, &v) in sum.iter_mut().zip(row.iter()) {
+                    *s -= v;
+                }
+            }
+            lo += 1;
+            window -= 1;
+        }
+        while next_add < hi {
+            let base = next_add * width;
+            for (sum, h) in sums.iter_mut().zip(horiz.iter()) {
+                let row = &h[base..base + width];
+                for (s, &v) in sum.iter_mut().zip(row.iter()) {
+                    *s += v;
+                }
+            }
+            next_add += 1;
+            window += 1;
+        }
+        debug_assert!(window >= 1, "vertical window must never be empty");
+        let cnt = window as f32;
+        emit(y, &sums, cnt);
+    }
+}
+
+/// Vertical pass of the separable box blur over a horizontal-pass plane.
+pub(crate) fn box_blur_vertical_f32(
+    horiz: &[f32],
+    width: usize,
+    height: usize,
+    radius: usize,
+) -> Vec<f32> {
+    debug_assert_eq!(horiz.len(), width * height);
     let mut out = vec![0.0f32; width * height];
     profile_scope!("box_blur.vert", {
-        crate::parallel::for_row_bands_fixed(&mut out, width, VBLUR_BAND_ROWS, |y0, band| {
+        crate::parallel::for_row_bands_fixed(&mut out, width, BOX_BLUR_BAND_ROWS, |y0, band| {
             let y1 = y0 + band.len() / width;
-            let mut col_sum = vec![0.0f32; width];
-            // Seed: the first window's rows [y0 - r, y0 + r] (clamped), added in
-            // ascending order.
-            let mut lo = y0.saturating_sub(radius);
-            let seed_end = (y0 + radius + 1).min(height);
-            for row_idx in lo..seed_end {
-                let row = &horiz[row_idx * width..(row_idx + 1) * width];
-                for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
-                    *sum += v;
-                }
-            }
-            let mut window = seed_end - lo;
-            let mut next_add = seed_end;
-            for y in y0..y1 {
-                let new_lo = y.saturating_sub(radius);
-                let hi = (y + radius + 1).min(height);
-                while lo < new_lo {
-                    let row = &horiz[lo * width..(lo + 1) * width];
-                    for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
-                        *sum -= v;
-                    }
-                    lo += 1;
-                    window -= 1;
-                }
-                while next_add < hi {
-                    let row = &horiz[next_add * width..(next_add + 1) * width];
-                    for (sum, &v) in col_sum.iter_mut().zip(row.iter()) {
-                        *sum += v;
-                    }
-                    next_add += 1;
-                    window += 1;
-                }
-                debug_assert!(window >= 1, "vertical window must never be empty");
-                let cnt = window as f32;
+            box_blur_vertical_band([horiz], width, height, radius, y0, y1, |y, sums, cnt| {
                 let out_row = &mut band[(y - y0) * width..(y + 1 - y0) * width];
-                for (slot, &s) in out_row.iter_mut().zip(col_sum.iter()) {
+                for (slot, &s) in out_row.iter_mut().zip(sums[0].iter()) {
                     *slot = s / cnt;
                 }
-            }
+            });
         });
     });
     out
@@ -926,6 +1030,109 @@ pub(crate) fn dilate_max_f32(src: &[f32], width: usize, height: usize, radius: u
     dilate_max_f32_vhg(src, width, height, radius)
 }
 
+/// Binary dilation (separable max filter on `{0,1}`) returning `{0,1}`.
+///
+/// Thresholding commutes with max, so for a binary plane an exact morphological
+/// dilation is just "any nonzero pixel in the window". Both passes operate on a
+/// packed bitset of `ceil(width / 64)` `u64` words per row:
+/// - horizontal: OR each row with its own bit shifts `1..=radius` (including
+///   the carry bits that cross word boundaries), `radius * words` word ops per
+///   row;
+/// - vertical: OR the clamped `2 * radius + 1` rows word-wise, `(2 * radius + 1)
+///   * words` word ops per row;
+/// - unpack the result back to `u8` `{0, 1}`.
+///
+/// Total cost is `O(radius * ceil(width / 64) * height)` 64-bit word
+/// operations (not radius-independent `O(N)`), with row bands parallelized
+/// against the source pixel count. Non-zero input bytes are treated as set
+/// bits.
+pub(crate) fn dilate_binary_u8(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    debug_assert_eq!(src.len(), width * height);
+    if radius == 0 {
+        return src.iter().map(|&v| u8::from(v != 0)).collect();
+    }
+    let words = width.div_ceil(64);
+    // Horizontal pass: 64-bit rows, dilation = OR over bit shifts 1..=r.
+    // The bitset plane has far fewer elements than pixels, so gate parallelism
+    // on the source pixel work instead of the output element count.
+    let mut hbits = vec![0u64; words * height];
+    crate::parallel::map_row_bands_min(&mut hbits, words, src.len(), |y0, band| {
+        let rows = band.len() / words;
+        let mut inw = vec![0u64; words];
+        for yy in 0..rows {
+            let y = y0 + yy;
+            let srow = &src[y * width..(y + 1) * width];
+            inw.fill(0);
+            for (x, &v) in srow.iter().enumerate() {
+                if v != 0 {
+                    inw[x >> 6] |= 1u64 << (x & 63);
+                }
+            }
+            let out = &mut band[yy * words..(yy + 1) * words];
+            out.copy_from_slice(&inw);
+            for s in 1..=radius {
+                let wo = s / 64;
+                let bs = s % 64;
+                for i in 0..words {
+                    let left = if i >= wo {
+                        let mut v = inw[i - wo] << bs;
+                        if bs > 0 && i > wo {
+                            v |= inw[i - wo - 1] >> (64 - bs);
+                        }
+                        v
+                    } else {
+                        0
+                    };
+                    let right = if i + wo < words {
+                        let mut v = inw[i + wo] >> bs;
+                        if bs > 0 && i + wo + 1 < words {
+                            v |= inw[i + wo + 1] << (64 - bs);
+                        }
+                        v
+                    } else {
+                        0
+                    };
+                    out[i] |= left | right;
+                }
+            }
+        }
+    });
+    // Vertical pass: word-parallel OR over the clamped row window.
+    let mut vbits = vec![0u64; words * height];
+    crate::parallel::map_row_bands_min(&mut vbits, words, src.len(), |y0, band| {
+        let rows = band.len() / words;
+        for yy in 0..rows {
+            let y = y0 + yy;
+            let lo = y.saturating_sub(radius);
+            let hi = (y + radius + 1).min(height);
+            let out = &mut band[yy * words..(yy + 1) * words];
+            out.fill(0);
+            for ky in lo..hi {
+                let row = &hbits[ky * words..(ky + 1) * words];
+                for (o, &v) in out.iter_mut().zip(row.iter()) {
+                    *o |= v;
+                }
+            }
+        }
+    });
+    let mut out = vec![0u8; width * height];
+    crate::parallel::map_row_bands(&mut out, width, |y0, band| {
+        let rows = band.len() / width;
+        for yy in 0..rows {
+            let y = y0 + yy;
+            let row = &vbits[y * words..(y + 1) * words];
+            let orow = &mut band[yy * width..(yy + 1) * width];
+            for x in 0..width {
+                orow[x] = u8::from((row[x >> 6] >> (x & 63)) & 1 != 0);
+            }
+        }
+    });
+    out
+}
+
 /// van Herk / Gil-Werman block-decomposition maximum filter (any radius).
 fn dilate_max_f32_vhg(src: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
     let block = radius * 2 + 1;
@@ -941,46 +1148,16 @@ fn dilate_max_f32_vhg(src: &[f32], width: usize, height: usize, radius: usize) -
     profile_scope!("dilate.horiz", {
         crate::parallel::map_row_bands_sized(&mut horiz, width, VERTICAL_BAND_ROWS, |y0, band| {
             let rows = band.len() / width;
-            let mut suffix = vec![0.0f32; width];
-            let mut prefix = vec![0.0f32; width];
             // Rightmost block length (the last block may be partial).
             let first_countdown = if width % block == 0 {
                 block
             } else {
                 width % block
             };
-            for y in y0..y0 + rows {
-                let row = &src[y * width..(y + 1) * width];
-                let out_row = &mut band[(y - y0) * width..(y + 1 - y0) * width];
-                // suffix[x] = max of row[x..=block_end(x)-1], the last block
-                // clamped to width - 1.
-                let mut running = 0.0f32;
-                let mut countdown = first_countdown;
-                for x in (0..width).rev() {
-                    if countdown == 0 {
-                        running = row[x];
-                        countdown = block;
-                    } else if (countdown == first_countdown && x == width - 1) || row[x] > running {
-                        running = row[x];
-                    }
-                    countdown -= 1;
-                    suffix[x] = running;
-                }
-                // prefix[x] = max of row[block_start(x)..=x].
-                countdown = block;
-                for x in 0..width {
-                    if countdown == block || row[x] > running {
-                        running = row[x];
-                    }
-                    countdown -= 1;
-                    if countdown == 0 {
-                        countdown = block;
-                    }
-                    prefix[x] = running;
-                }
-                // Combine: with block == window size, max(suffix[lo], prefix[hi])
-                // covers the clamped window exactly (see the vertical pass).
-                let last_block_start = (width - 1) / block * block;
+            let last_block_start = (width - 1) / block * block;
+            // Combine: with block == window size, max(suffix[lo], prefix[hi])
+            // covers the clamped window exactly (see the vertical pass).
+            let combine = |suffix: &[f32], prefix: &[f32], out_row: &mut [f32]| {
                 for x in 0..width {
                     if x >= radius && x + radius < width {
                         let s = suffix[x - radius];
@@ -1006,6 +1183,102 @@ fn dilate_max_f32_vhg(src: &[f32], width: usize, height: usize, radius: usize) -
                         // and one block spans it, so suffix[0] is exact.
                         out_row[x] = suffix[0];
                     }
+                }
+            };
+            // Interleave four independent rows in the suffix/prefix sweeps so the
+            // serial max dependency chain is hidden. Each row keeps its exact
+            // per-element comparison order, so the result stays bit-identical.
+            const G: usize = 4;
+            let mut suffix = vec![0.0f32; G * width];
+            let mut prefix = vec![0.0f32; G * width];
+            let mut y_off = 0usize;
+            while y_off < rows {
+                if y_off + G <= rows {
+                    let base = (y0 + y_off) * width;
+                    let src_g = &src[base..base + G * width];
+                    // suffix[x] = max of row[x..=block_end(x)-1], the last block
+                    // clamped to width - 1.
+                    let mut running = [0.0f32; G];
+                    let mut countdown = first_countdown;
+                    for x in (0..width).rev() {
+                        if countdown == 0 {
+                            for g in 0..G {
+                                running[g] = src_g[g * width + x];
+                            }
+                            countdown = block;
+                        } else {
+                            let first = countdown == first_countdown && x == width - 1;
+                            for g in 0..G {
+                                let v = src_g[g * width + x];
+                                if first || v > running[g] {
+                                    running[g] = v;
+                                }
+                            }
+                        }
+                        countdown -= 1;
+                        for g in 0..G {
+                            suffix[g * width + x] = running[g];
+                        }
+                    }
+                    // prefix[x] = max of row[block_start(x)..=x].
+                    let mut running = [0.0f32; G];
+                    let mut countdown = block;
+                    for x in 0..width {
+                        let reset = countdown == block;
+                        for g in 0..G {
+                            let v = src_g[g * width + x];
+                            if reset || v > running[g] {
+                                running[g] = v;
+                            }
+                        }
+                        countdown -= 1;
+                        if countdown == 0 {
+                            countdown = block;
+                        }
+                        for g in 0..G {
+                            prefix[g * width + x] = running[g];
+                        }
+                    }
+                    for g in 0..G {
+                        let s = &suffix[g * width..(g + 1) * width];
+                        let p = &prefix[g * width..(g + 1) * width];
+                        let out_row = &mut band[(y_off + g) * width..(y_off + g + 1) * width];
+                        combine(s, p, out_row);
+                    }
+                    y_off += G;
+                } else {
+                    let suffix = &mut suffix[..width];
+                    let prefix = &mut prefix[..width];
+                    let y = y0 + y_off;
+                    let row = &src[y * width..(y + 1) * width];
+                    let out_row = &mut band[y_off * width..(y_off + 1) * width];
+                    let mut running = 0.0f32;
+                    let mut countdown = first_countdown;
+                    for x in (0..width).rev() {
+                        if countdown == 0 {
+                            running = row[x];
+                            countdown = block;
+                        } else if (countdown == first_countdown && x == width - 1)
+                            || row[x] > running
+                        {
+                            running = row[x];
+                        }
+                        countdown -= 1;
+                        suffix[x] = running;
+                    }
+                    countdown = block;
+                    for x in 0..width {
+                        if countdown == block || row[x] > running {
+                            running = row[x];
+                        }
+                        countdown -= 1;
+                        if countdown == 0 {
+                            countdown = block;
+                        }
+                        prefix[x] = running;
+                    }
+                    combine(suffix, prefix, out_row);
+                    y_off += 1;
                 }
             }
         });
@@ -1471,6 +1744,278 @@ mod tests {
     }
 
     #[test]
+    fn box_blur_horizontal_f32_handles_edges_narrow_widths_and_degenerate_inputs() {
+        // Degenerate inputs return `src` unchanged, matching `box_blur_f32`.
+        assert!(box_blur_horizontal_f32(&[], 0, 0, 3).is_empty());
+        assert!(box_blur_horizontal_f32(&[], 0, 5, 3).is_empty());
+        assert!(box_blur_horizontal_f32(&[], 5, 0, 3).is_empty());
+        let one = [0.25f32, 0.5, 0.75];
+        assert_eq!(box_blur_horizontal_f32(&one, 1, 3, 0).len(), 3);
+        assert_eq!(box_blur_horizontal_f32(&one, 3, 1, 0), one.to_vec());
+
+        for width in [1usize, 2, 3, 5, 37] {
+            for height in [1usize, 4, 5] {
+                let src: Vec<f32> = (0..(width * height))
+                    .map(|i| ((i * 17 + 5) % 31) as f32 / 31.0)
+                    .collect();
+                let mut radii = vec![0usize, 1, 2, 3];
+                radii.extend([width - 1, width, width + 2]);
+                for radius in radii {
+                    let got = box_blur_horizontal_f32(&src, width, height, radius);
+                    if radius == 0 {
+                        assert_eq!(
+                            got.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                            src.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                            "width={width} height={height} radius=0"
+                        );
+                        continue;
+                    }
+                    for y in 0..height {
+                        for x in 0..width {
+                            let lo = x.saturating_sub(radius);
+                            let hi = (x + radius + 1).min(width);
+                            let want = src[y * width + lo..y * width + hi].iter().sum::<f32>()
+                                / (hi - lo) as f32;
+                            let g = got[y * width + x];
+                            assert!(
+                                (g - want).abs() < 2e-4,
+                                "width={width} height={height} radius={radius} at ({x},{y}): got={g}, want={want}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // The 4-row ILP body and the scalar tail row must produce identical bits
+        // for identical input rows (height 5 = one 4-row group + one tail row).
+        let (w, h) = (37usize, 5usize);
+        let row: Vec<f32> = (0..w).map(|x| ((x * 11 + 3) % 23) as f32 / 23.0).collect();
+        let stacked: Vec<f32> = row.iter().copied().cycle().take(w * h).collect();
+        for radius in [1usize, 2, 9, 20] {
+            let got = box_blur_horizontal_f32(&stacked, w, h, radius);
+            for x in 0..w {
+                for y in 1..h {
+                    assert_eq!(
+                        got[x].to_bits(),
+                        got[y * w + x].to_bits(),
+                        "ILP row 0 vs row {y} at x={x}, radius={radius}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn box_blur_horizontal_f32_parallel_matches_sequential_bits_across_bands() {
+        // >= 64Ki elements and > 256 rows with a partial final band that mixes
+        // 4-row groups and tail rows; radius >= width is also included.
+        let (w, h) = (260usize, 261usize);
+        assert!(w * h >= 1 << 16 && h > BOX_BLUR_BAND_ROWS);
+        let src: Vec<f32> = (0..(w * h))
+            .map(|i| ((i * 2654435761usize) % 997) as f32 / 997.0)
+            .collect();
+        for radius in [1usize, 9, 130, 260, 300] {
+            let sequential = box_blur_horizontal_f32(&src, w, h, radius);
+            let parallel = {
+                let _guard = crate::parallel::RowParallelGuard::enable();
+                box_blur_horizontal_f32(&src, w, h, radius)
+            };
+            assert_eq!(
+                sequential.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                parallel.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "radius={radius}: horizontal band split must stay bit-exact"
+            );
+        }
+    }
+
+    #[test]
+    fn box_blur_binary_u8_f32_matches_f32_plane_blur_bits() {
+        let (w, h) = (67usize, 29usize);
+        let mask: Vec<u8> = (0..(w * h))
+            .map(|i| u8::from((i * 2654435761usize) % 7 == 0))
+            .collect();
+        let src_f32: Vec<f32> = mask.iter().map(|&v| f32::from(v)).collect();
+        for radius in [1usize, 2, 3, 8] {
+            let want = box_blur_f32(&src_f32, w, h, radius);
+            let got = box_blur_binary_u8_f32(&mask, w, h, radius);
+            for i in 0..w * h {
+                assert_eq!(got[i].to_bits(), want[i].to_bits(), "radius={radius} i={i}");
+            }
+        }
+    }
+
+    #[test]
+    fn box_blur_binary_u8_f32_matches_f32_plane_blur_across_bands_and_threads() {
+        // > 64Ki elements and > 256 rows so both horizontal bands and the
+        // vertical re-seeded bands (256 rows) are exercised.
+        let (w, h) = (256usize, 300usize);
+        assert!(w * h >= 1 << 16 && h > BOX_BLUR_BAND_ROWS);
+        let mask: Vec<u8> = (0..(w * h))
+            .map(|i| u8::from((i * 2654435761usize) % 11 == 0))
+            .collect();
+        let src_f32: Vec<f32> = mask.iter().map(|&v| f32::from(v)).collect();
+        for radius in [1usize, 2, 3, 8] {
+            let want = box_blur_f32(&src_f32, w, h, radius);
+            let got = box_blur_binary_u8_f32(&mask, w, h, radius);
+            let (want_par, got_par) = {
+                let _guard = crate::parallel::RowParallelGuard::enable();
+                (
+                    box_blur_f32(&src_f32, w, h, radius),
+                    box_blur_binary_u8_f32(&mask, w, h, radius),
+                )
+            };
+            for i in 0..w * h {
+                assert_eq!(
+                    got[i].to_bits(),
+                    want[i].to_bits(),
+                    "seq radius={radius} i={i}"
+                );
+                assert_eq!(
+                    got_par[i].to_bits(),
+                    want[i].to_bits(),
+                    "parallel radius={radius} i={i}"
+                );
+                assert_eq!(
+                    want_par[i].to_bits(),
+                    want[i].to_bits(),
+                    "parallel f32 reference radius={radius} i={i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn box_blur_f32_matches_brute_force_for_narrow_widths_and_large_radii() {
+        // radius >= width collapses the interior loop; radius == 0 returns src.
+        for width in [1usize, 2, 3, 5, 37] {
+            let height = 5usize;
+            let src: Vec<f32> = (0..(width * height))
+                .map(|i| ((i * 19 + 7) % 23) as f32 / 23.0)
+                .collect();
+            for radius in [0usize, 1, width - 1, width, width + 2] {
+                if radius == 0 {
+                    assert_eq!(box_blur_f32(&src, width, height, radius), src);
+                    continue;
+                }
+                let got = box_blur_f32(&src, width, height, radius);
+                for y in 0..height {
+                    for x in 0..width {
+                        let mut sum = 0.0f32;
+                        let mut count = 0usize;
+                        for ky in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
+                            for kx in x.saturating_sub(radius)..=(x + radius).min(width - 1) {
+                                sum += src[ky * width + kx];
+                                count += 1;
+                            }
+                        }
+                        let want = sum / count as f32;
+                        assert!(
+                            (got[y * width + x] - want).abs() < 2e-4,
+                            "width={width} radius={radius} at ({x},{y}): got={}, want={want}",
+                            got[y * width + x]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dilate_binary_u8_matches_f32_max_and_threading() {
+        let cases = [
+            (1usize, 1usize, 1usize),
+            (3, 5, 1),
+            (31, 7, 2),
+            (64, 9, 9),
+            (65, 17, 9),
+            (70, 13, 10),
+            (129, 257, 10),
+        ];
+        for (w, h, r) in cases {
+            let mask: Vec<u8> = (0..(w * h))
+                .map(|i| u8::from((i * 2654435761usize + i / 7) % 5 == 0))
+                .collect();
+            let src_f32: Vec<f32> = mask.iter().map(|&v| f32::from(v)).collect();
+            let want = dilate_max_f32(&src_f32, w, h, r);
+            let got = dilate_binary_u8(&mask, w, h, r);
+            let parallel = {
+                let _guard = crate::parallel::RowParallelGuard::enable();
+                dilate_binary_u8(&mask, w, h, r)
+            };
+            for i in 0..w * h {
+                let want_bit = u8::from(want[i] > 0.5);
+                assert_eq!(got[i], want_bit, "w={w} h={h} r={r} i={i}");
+                assert_eq!(parallel[i], want_bit, "parallel w={w} h={h} r={r} i={i}");
+            }
+        }
+    }
+
+    #[test]
+    fn dilate_binary_u8_parallel_gate_and_vertical_bands_are_bit_exact() {
+        // All cases clear MIN_PAR_ELEMENTS (65,536 source pixels) so
+        // map_row_bands_min takes its parallel branch, and h > 256 crosses
+        // several vertical bands.
+        let cases = [
+            (257usize, 257usize, 9usize),
+            (512, 300, 10),
+            (320, 300, 3),
+            (130, 513, 5),
+        ];
+        for (w, h, r) in cases {
+            assert!(w * h >= 1 << 16, "w={w} h={h} must clear the gate");
+            let mask: Vec<u8> = (0..(w * h))
+                .map(|i| u8::from((i * 2654435761usize + i / 7) % 5 == 0))
+                .collect();
+            let src_f32: Vec<f32> = mask.iter().map(|&v| f32::from(v)).collect();
+            let want = dilate_max_f32(&src_f32, w, h, r);
+            let sequential = dilate_binary_u8(&mask, w, h, r);
+            let parallel = {
+                let _guard = crate::parallel::RowParallelGuard::enable();
+                dilate_binary_u8(&mask, w, h, r)
+            };
+            assert_eq!(sequential, parallel, "w={w} h={h} r={r}");
+            for i in 0..w * h {
+                let want_bit = u8::from(want[i] > 0.5);
+                assert_eq!(sequential[i], want_bit, "w={w} h={h} r={r} i={i}");
+            }
+        }
+    }
+
+    #[test]
+    fn label_components_returns_major_pixels_and_small_components_in_scan_order() {
+        let (w, h) = (19usize, 11usize);
+        let mut mask = vec![0u8; w * h];
+        // Major 6x7 block (area 42 > max_area 6).
+        for y in 1..8 {
+            for x in 2..8 {
+                mask[y * w + x] = 1;
+            }
+        }
+        // Two isolated horizontal small runs and one diagonal-connected small pair.
+        for x in 12..15 {
+            mask[2 * w + x] = 1;
+        }
+        mask[5 * w + 15] = 1;
+        mask[6 * w + 16] = 1;
+        let (major, small) = label_components(&mask, w, h, 6);
+        for y in 0..h {
+            for x in 0..w {
+                let in_major = (1..8).contains(&y) && (2..8).contains(&x);
+                assert_eq!(major[y * w + x] != 0, in_major, "at ({x},{y})");
+            }
+        }
+        let pixels: Vec<Vec<usize>> = small.iter().map(|c| c.pixels.clone()).collect();
+        assert_eq!(
+            pixels,
+            vec![
+                (12..15).map(|x| 2 * w + x).collect::<Vec<_>>(),
+                vec![5 * w + 15, 6 * w + 16],
+            ]
+        );
+    }
+
+    #[test]
     fn despeckle_removes_isolated_margin_specks_and_preserves_text_and_punctuation() {
         let mut img = RgbImage::from_pixel(120, 80, Rgb([244, 244, 240]));
         // Isolated 1x1 and 3x3 dark specks in clean white margin.
@@ -1565,6 +2110,18 @@ mod tests {
         assert!(sequential.get_pixel(8, 8)[0] >= 230);
     }
 
+    /// Rebuilds the per-pixel run id from the stored runs (test-only helper).
+    fn pixel_run_ids(labeling: &ComponentLabeling, width: usize, height: usize) -> Vec<u32> {
+        let mut gid = vec![0u32; width * height];
+        for (i, r) in labeling.runs.iter().enumerate() {
+            let row = r.y as usize * width;
+            for x in r.x0 as usize..=r.x1 as usize {
+                gid[row + x] = i as u32;
+            }
+        }
+        gid
+    }
+
     #[test]
     fn label_components_union_find_matches_reference_bfs() {
         // Reference sequential BFS labeling (the pre-v0.4.0 algorithm), kept
@@ -1641,6 +2198,7 @@ mod tests {
                         None
                     };
                     let labeling = label_components_union_find(&mask, w, h);
+                    let gid_of_pixel = pixel_run_ids(&labeling, w, h);
                     // Every pixel must report its run, and runs of the same
                     // component must share a root; different components must
                     // not.
@@ -1648,7 +2206,7 @@ mod tests {
                         if mask[idx] == 0 {
                             continue;
                         }
-                        let got_root = labeling.root_of_run[labeling.gid_of_pixel[idx] as usize];
+                        let got_root = labeling.root_of_run[gid_of_pixel[idx] as usize];
                         for &nb in &[
                             idx.checked_sub(w + 1),
                             idx.checked_sub(w),
@@ -1672,7 +2230,7 @@ mod tests {
                             {
                                 continue;
                             }
-                            let nb_root = labeling.root_of_run[labeling.gid_of_pixel[nb] as usize];
+                            let nb_root = labeling.root_of_run[gid_of_pixel[nb] as usize];
                             assert_eq!(
                                 got_root, nb_root,
                                 "case {wi} density {density} par={par}: pixels {idx},{nb} must share a component"
@@ -1694,7 +2252,7 @@ mod tests {
                         if mask[idx] == 0 {
                             continue;
                         }
-                        let root = labeling.root_of_run[labeling.gid_of_pixel[idx] as usize];
+                        let root = labeling.root_of_run[gid_of_pixel[idx] as usize];
                         *size_by_root.entry(root).or_insert(0) += 1;
                     }
                     let mut ref_sizes: Vec<u32> = size_by_comp.values().copied().collect();
@@ -1736,7 +2294,8 @@ mod tests {
                 None
             };
             let labeling = label_components_union_find(&mask, w, h);
-            let root = |idx: usize| labeling.root_of_run[labeling.gid_of_pixel[idx] as usize];
+            let gid_of_pixel = pixel_run_ids(&labeling, w, h);
+            let root = |idx: usize| labeling.root_of_run[gid_of_pixel[idx] as usize];
             // Diagonal is one component.
             for d in 1..6 {
                 assert_eq!(

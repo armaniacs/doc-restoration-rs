@@ -191,19 +191,22 @@ impl Restorer {
 
         // The plain background path is only consumed by the fallback/original result
         // and the feather blend; skip the clone/upscale on text_path-only routes.
-        let bg_for_scale = |scale: ScaleMode| match scale {
-            ScaleMode::X1 => {
-                profile_scope!("restorer.bg_for_scale.x1", working_rgb.as_ref().clone())
-            }
-            ScaleMode::X2 => {
-                profile_scope!(
+        let bg_for_scale = |scale: ScaleMode| -> Cow<'_, RgbImage> {
+            match scale {
+                ScaleMode::X1 => {
+                    profile_scope!(
+                        "restorer.bg_for_scale.x1",
+                        Cow::Borrowed(working_rgb.as_ref())
+                    )
+                }
+                ScaleMode::X2 => Cow::Owned(profile_scope!(
                     "restorer.bg_for_scale.x2",
                     upscale_original_2x(&working_rgb)
-                )
+                )),
             }
         };
         let output = if fallback_triggered || matches!(req.method, RestorationMethod::Original) {
-            bg_for_scale(req.scale)
+            bg_for_scale(req.scale).into_owned()
         } else {
             let text_path = match &req.method {
                 RestorationMethod::Original => unreachable!(),
@@ -250,7 +253,11 @@ impl Restorer {
                     Some(mask) => {
                         let bg_clean = profile_scope!(
                             "whiten.total",
-                            whiten_paper_background(&bg_for_scale(req.scale), &analysis, req.scale)
+                            whiten_paper_background(
+                                bg_for_scale(req.scale).as_ref(),
+                                &analysis,
+                                req.scale
+                            )
                         );
                         let mut out = profile_scope!(
                             "blend.total",
@@ -275,7 +282,7 @@ impl Restorer {
                 match mask_opt.as_ref() {
                     Some(mask) => profile_scope!(
                         "blend.total",
-                        feather_blend(&text_path, &bg_for_scale(req.scale), mask)
+                        feather_blend(&text_path, bg_for_scale(req.scale).as_ref(), mask)
                     ),
                     None => text_path,
                 }
@@ -394,31 +401,34 @@ fn clamp_invented_chroma(input: &RgbImage, output: &RgbImage, scale: ScaleMode) 
     let out_raw: &mut [u8] = &mut out;
     let ow_us = ow as usize;
     crate::parallel::map_row_bands(out_raw, ow_us * 3, |y0, band| {
-        for (i, slot) in band.chunks_exact_mut(3).enumerate() {
-            let idx = y0 * ow_us + i;
-            let ox = i % ow_us;
-            let oy = y0 + i / ow_us;
-            let allow = match in_map.as_ref() {
-                Some(map) => map.sample(&allow_in, iw, ox, oy),
-                None => {
-                    let ix = ox.min(iw - 1);
-                    let iy = oy.min(ih - 1);
-                    allow_in[iy * iw + ix]
+        let rows = band.len() / (ow_us * 3);
+        for yy in 0..rows {
+            let oy = y0 + yy;
+            for ox in 0..ow_us {
+                let idx = oy * ow_us + ox;
+                let slot = &mut band[(yy * ow_us + ox) * 3..(yy * ow_us + ox) * 3 + 3];
+                let allow = match in_map.as_ref() {
+                    Some(map) => map.sample(&allow_in, iw, ox, oy),
+                    None => {
+                        let ix = ox.min(iw - 1);
+                        let iy = oy.min(ih - 1);
+                        allow_in[iy * iw + ix]
+                    }
+                };
+                let (r, g, b) = (src[idx * 3], src[idx * 3 + 1], src[idx * 3 + 2]);
+                if allow >= 0.999 {
+                    slot[0] = r;
+                    slot[1] = g;
+                    slot[2] = b;
+                } else {
+                    let rf = f32::from(r);
+                    let gf = f32::from(g);
+                    let bf = f32::from(b);
+                    let y = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+                    slot[0] = (y + allow * (rf - y)).round().clamp(0.0, 255.0) as u8;
+                    slot[1] = (y + allow * (gf - y)).round().clamp(0.0, 255.0) as u8;
+                    slot[2] = (y + allow * (bf - y)).round().clamp(0.0, 255.0) as u8;
                 }
-            };
-            let (r, g, b) = (src[idx * 3], src[idx * 3 + 1], src[idx * 3 + 2]);
-            if allow >= 0.999 {
-                slot[0] = r;
-                slot[1] = g;
-                slot[2] = b;
-            } else {
-                let rf = f32::from(r);
-                let gf = f32::from(g);
-                let bf = f32::from(b);
-                let y = 0.299 * rf + 0.587 * gf + 0.114 * bf;
-                slot[0] = (y + allow * (rf - y)).round().clamp(0.0, 255.0) as u8;
-                slot[1] = (y + allow * (gf - y)).round().clamp(0.0, 255.0) as u8;
-                slot[2] = (y + allow * (bf - y)).round().clamp(0.0, 255.0) as u8;
             }
         }
     });
