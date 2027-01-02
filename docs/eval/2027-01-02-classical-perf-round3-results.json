@@ -1,0 +1,89 @@
+{
+  "date": "2027-01-02",
+  "machine": {
+    "cpu": "Apple M1",
+    "logical_cores": 8,
+    "os": "macOS Darwin 27.2.0 arm64",
+    "rustc": "1.101.0 (4fe83d837 2026-12-22)",
+    "build": "cargo build --release -p doc-restoration --example bench_a4",
+    "profile_build": "cargo build --release -p doc-restoration --example bench_a4 --features profile"
+  },
+  "commands": {
+    "1x_ab": "bench_a4 --runs 9 --only classical-1x (before/final interleaved, 4 rounds)",
+    "2x_ab": "bench_a4 --runs 9 --only classical-2x (before/final interleaved, 4 rounds)",
+    "seq_1x_ab": "bench_a4 --runs 3 --only classical-1x --threads 1 (before/final interleaved, 3 rounds)",
+    "instructions_rss": "/usr/bin/time -l bench_a4 --runs 2 --only classical-1x --threads 1 (2 samples); same with --only classical-2x",
+    "stages": "bench_a4 --runs 9 --stages --only classical-1x (profile build)",
+    "hashes": "bench_a4 --runs 1 --hash --only classical-1x|classical-2x; bench_a4 --runs 1 --size 800x600 --hash --only classical-1x"
+  },
+  "load_average": "5.80-7.81 during final A/B rounds (shared machine, variable load)",
+  "wall_1x_ms": {
+    "before": [74.30, 72.90, 86.27, 73.22],
+    "final": [60.29, 59.87, 59.41, 59.52],
+    "before_median": 73.76,
+    "final_median": 59.70,
+    "change_percent": -19.06
+  },
+  "wall_2x_ms": {
+    "before": [52.48, 52.25, 52.44, 52.57],
+    "final": [47.11, 47.24, 47.20, 47.02],
+    "before_median": 52.46,
+    "final_median": 47.16,
+    "change_percent": -10.11
+  },
+  "wall_seq_1x_ms": {
+    "before": [233.05, 233.13, 234.37],
+    "final": [189.84, 189.03, 192.17],
+    "before_median": 233.13,
+    "final_median": 189.84,
+    "change_percent": -18.57
+  },
+  "instructions_retired_1x": {
+    "before": [11481205775, 11474595903],
+    "final": [9826947414, 9834735502]
+  },
+  "instructions_retired_2x": {
+    "before": 9198427484,
+    "final": 8726419910
+  },
+  "peak_rss_bytes_1x": {
+    "before": [169721856, 169852928],
+    "final": [141656064, 141590528]
+  },
+  "peak_rss_bytes_2x": {
+    "before": 97894400,
+    "final": 94142464
+  },
+  "output_sha256": {
+    "classical_1x_a4_1240x1754": "0a34d6708caf36a0df6c4cc9a23e057e18991a9559e52a40c855cdcf33391b3d",
+    "classical_2x_a4_620x877_to_1240x1754": "665869bd43f3804821ae25d75fa182ab1d46b58d26959e6db01c3b2b30d87cbd",
+    "classical_1x_800x600": "c6281ae53cf2718696f01dead14b02db566408674843d309a0aa13d196fac7f4",
+    "parity": "before == final for threads=0 and threads=1"
+  },
+  "final_stage_profile_ms_runs9": {
+    "median_total": 59.45,
+    "analysis.total": 16.394,
+    "planes.halftone": 10.670,
+    "mask.total": 7.241,
+    "restorer.despeckle": 7.389,
+    "classical.total": 5.029,
+    "whiten.total": 4.153,
+    "blend.total": 1.940,
+    "snap.total": 2.668,
+    "box_blur.horiz": 8.306,
+    "box_blur.vert": 2.822,
+    "dilate.horiz": 5.927,
+    "dilate.vert": 4.097,
+    "dilate.small": 0.994,
+    "mask.seed": 1.452,
+    "mask.filter_specks": 2.109,
+    "mask.halo_blur": 1.412,
+    "mask.reduce": 0.783,
+    "analysis.blurred_rgb_chroma": 5.530,
+    "analysis.fullres.pass": 3.085,
+    "analysis.ht_halo": 2.400,
+    "analysis.p_color_blur": 1.490,
+    "despeckle.bg12": 4.055,
+    "planes.bg8": 4.065
+  }
+}

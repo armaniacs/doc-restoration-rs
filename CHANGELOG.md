@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Classical pipeline throughput (PBI-53..55, A4 150 DPI single page, Apple Silicon M1;
+  raw rounds, commands and second-fixture hash in
+  `docs/eval/2027-01-02-classical-perf-round3.md` / `-results.json`):
+  1x interleaved A/B median (4 rounds, no rounds excluded, all rounds improved)
+  73.76ms -> 59.70ms (-19.1%), 2x 52.46ms -> 47.16ms (-10.1%),
+  1x single-threaded 233.13ms -> 189.84ms (-18.6%), 1x retired instructions
+  11.48B -> 9.83B (-14.3%), 1x peak RSS ~169.8MB -> ~141.6MB (-16.6%).
+  Outputs are bit-identical (1x/2x and 800x600 SHA-256 unchanged for threads=0
+  and threads=1).
+  - Binary morphology uses 64-bit bitset dilation with a source-work parallelism
+    gate (`halftone.guard_dilate` 2.21 -> 1.06ms, `specks.dilate_r10`
+    2.00 -> 0.99ms); `label_components` enumerates runs directly instead of
+    materializing a per-pixel run-id plane (`specks.label` 2.63 -> 1.41ms).
+  - Horizontal box-blur prefix sums and van Herk/Gil-Werman sweeps interleave
+    four independent rows; per-pixel `%`/`/` loops were replaced with nested
+    row/x loops; 1x no longer clones the working image for whiten/blend.
+  - RGB blurred planes are no longer materialized: the vertical box blur and
+    chroma/color-protection map run in one fixed 256-row band pass
+    (`analysis.blurred_rgb_chroma`), and the halftone core f32 plane is removed.
+- Research report: `docs/research/2027-01-02-performance-techniques-survey.md`.
+
+### Notes
+- `profile` feature stage-name migration: `analysis.blurred_rgb` +
+  `analysis.chroma_pointwise` are merged into `analysis.blurred_rgb_chroma`
+  (with nested `analysis.blurred_rgb_vertical`), and `analysis.ht_core_f32` was
+  removed. Other stage names (`analysis.fullres.pass`, `analysis.ht_halo`,
+  `classical.*`, `mask.*`, `halftone.*`, `box_blur.*`, `dilate.*`) are unchanged.
+- Rejected after interleaved A/B measurements (details in
+  `pbi/archive/2027-01-02-55-backlog-fused-rgb-blur-chroma-results.md`):
+  whiten+blend+snap single-loop fusion (instructions -3.9% but wall +2.6%
+  parallel / +7% sequential), classical fine_blur+sharpen_out fusion (wall
+  +1.8%), and ring-buffered small-radius dilation (no measurable gain).
+
 ## [0.4.3] - 2027-01-01
 
 ### Added
